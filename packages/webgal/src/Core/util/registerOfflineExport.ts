@@ -8,6 +8,7 @@ import { compileSentence } from '@/Stage/TextBox/TextBox';
 import { useTextDelay, useTextAnimationDuration } from '@/hooks/useTextOptions';
 import { getCharacterLoadingStatus, prepareStageCharacters } from '@/Core/util/sceneCharacterLoading';
 import { webgalStore } from '@/store/store';
+import { lightingRuntime } from '@/Core/Modules/lighting/lightingRuntime';
 
 offlineExportHost?.register({
   core: WebGAL,
@@ -26,5 +27,8 @@ offlineExportHost?.register({
     stage?.flushGltfTextures();
     await prepareStageCharacters(stageStateManager.getCalculationStageState(), new AbortController().signal);
   },
-  renderFigures() { WebGAL.gameplay.pixiStage?.renderGltfPoses(); },
+  renderFigures() {
+    WebGAL.gameplay.pixiStage?.renderGltfPoses();
+    lightingRuntime?.refresh(true);
+  },
 });

@@ -1,4 +1,5 @@
 import { offlineExportHost, scheduleAssetMount } from '@/Core/util/offlineExportHost';
+import { lightingRuntime } from '@/Core/Modules/lighting/lightingRuntime';
 import {
   getFigureBaseX,
   normalizeFigureBounds,
@@ -26,6 +27,9 @@ import { createGltfCharacter, type GltfCharacterRuntime } from '@/Core/Modules/g
 import { takePreparedGltfCharacter } from '@/Core/Modules/gltf/gltfSceneResidency';
 import { GltfCharacterSprite } from './GltfCharacterSprite';
 import { webgalStore } from '@/store/store';
+import { hasCameraComposition, reconcileCameraAnchor } from './cameraStage';
+import { mountImageInCameraCut, takeCameraCutModel } from '@/Core/controller/gamePlay/ordinaryCameraCut';
+import { getAnimateDuration } from '@/Core/Modules/animationFunctions';
 
 export interface IAnimationObject {
   setStartState: Function;
@@ -58,6 +62,7 @@ export interface IStageObject {
   /** 创建这个立绘时用的身份，见 syncPixiStageState 的 getFigureIdentity */
   figureIdentity?: string;
   isExiting?: boolean;
+  lightingReceiverKey?: string;
 }
 
 export interface ILive2DRecord {
@@ -137,6 +142,8 @@ export default class PixiStage {
   private isRenderPending = false;
   // 更新 ticker 状态的防抖标记
   private isTickerUpdatePending = false;
+  private lightingAnimating = false;
+  private lightingPresentationActive = true;
   private referenceBoxWaiters = new Map<string, Set<() => void>>();
 
   /**
@@ -209,6 +216,7 @@ export default class PixiStage {
       this.backgroundContainer,
     );
     this.currentApp = app;
+    if (!offlineExportHost) app.ticker.add(this.updateLightingFrame, this, PIXI.UPDATE_PRIORITY.LOW + 1);
     let showTitle = webgalStore.getState().GUI.showTitle;
     webgalStore.subscribe(() => {
       const nextShowTitle = webgalStore.getState().GUI.showTitle;
@@ -232,11 +240,31 @@ export default class PixiStage {
 
     requestAnimationFrame(() => {
       this.isRenderPending = false;
-      if (webgalStore.getState().GUI.showTitle) return;
+      if (webgalStore.getState().GUI.showTitle || !this.lightingPresentationActive) return;
       if (!this.currentApp?.ticker.started) {
+        this.updateLightingFrame();
         this.currentApp?.render();
       }
     });
+  }
+
+  public requestLightingRender() {
+    this.updateTickerStatus();
+    this.requestRender();
+  }
+
+  public setLightingPresentationActive(active: boolean) {
+    this.lightingPresentationActive = active;
+    this.requestLightingRender();
+  }
+
+  private updateLightingFrame() {
+    if (offlineExportHost) return;
+    lightingRuntime?.refresh();
+    const animating = lightingRuntime?.needsAnimation() ?? false;
+    if (this.lightingAnimating === animating) return;
+    this.lightingAnimating = animating;
+    this.updateTickerStatus();
   }
 
   public getFigureObjects() {
@@ -245,6 +273,10 @@ export default class PixiStage {
 
   public getAllLockedObject() {
     return this.lockTransformTarget;
+  }
+
+  public hasNonCameraAnimation(target: string): boolean {
+    return this.stageAnimations.some((item) => item.targetKey === target && !item.key.startsWith('camera:'));
   }
 
   /**
@@ -405,8 +437,7 @@ export default class PixiStage {
     // 完成图片加载后执行的函数
     const setup = () => {
       // TODO：找一个更好的解法，现在的解法是无论是否复用原来的资源，都设置一个延时以让动画工作正常！
-
-      scheduleAssetMount(() => {
+      const mount = () => {
         const texture = loader.resources?.[url]?.texture;
         if (texture && this.getStageObjByUuid(bgUuid)) {
           /**
@@ -423,7 +454,11 @@ export default class PixiStage {
           });
           this.requestRender();
         }
-      });
+      };
+      const setting = stageStateManager.getViewStageState().animationSettings.find((entry) => entry.target === key);
+      const duration = setting?.enterAnimationName ? getAnimateDuration(setting.enterAnimationName) : setting?.enterDuration ?? Infinity;
+      if (loader.resources[url]?.texture && mountImageInCameraCut(url, 'background', duration)) mount();
+      else scheduleAssetMount(mount);
     };
 
     /**
@@ -554,7 +589,7 @@ export default class PixiStage {
     // 完成图片加载后执行的函数
     const setup = () => {
       // TODO：找一个更好的解法，现在的解法是无论是否复用原来的资源，都设置一个延时以让动画工作正常！
-      scheduleAssetMount(() => {
+      const mount = () => {
         const texture = loader.resources?.[url]?.texture;
         if (texture && this.getStageObjByUuid(figureUuid)) {
           /**
@@ -572,7 +607,9 @@ export default class PixiStage {
           this.notifyTargetReferenceBoxChanged(key);
           this.requestRender();
         }
-      });
+      };
+      if (loader.resources[url]?.texture && mountImageInCameraCut(url, 'figure')) mount();
+      else scheduleAssetMount(mount);
     };
 
     /**
@@ -1213,8 +1250,8 @@ export default class PixiStage {
               overrideBounds = mot.overrideBounds;
             }
             console.log(overrideBounds);
-            const models = await Promise.all([
-              Live2D.Live2DModel.from(jsonPath, {
+            const prepared = takeCameraCutModel(key, jsonPath, overrideBounds);
+            const models = [prepared ?? await Live2D.Live2DModel.from(jsonPath, {
                 autoInteract: false,
                 overWriteBounds: {
                   x0: overrideBounds[0],
@@ -1222,8 +1259,7 @@ export default class PixiStage {
                   x1: overrideBounds[2],
                   y1: overrideBounds[3],
                 },
-              }),
-            ]);
+              })];
 
             models.forEach((model) => {
               stage.setContainerInitialPosition({
@@ -1723,6 +1759,12 @@ export default class PixiStage {
     }
   }
 
+  public reconcileMountedCameraAnchor(container: WebGALPixiContainer): void {
+    if (!hasCameraComposition()) return;
+    // Prepared glTF actors may mount synchronously during the stage commit.
+    queueMicrotask(() => reconcileCameraAnchor(this, container));
+  }
+
   private callLoader() {
     if (!this.assetLoader.loading) {
       const front = this.loadQueue.shift();
@@ -1754,11 +1796,11 @@ export default class PixiStage {
     }
   }
 
-  private lockStageObject(targetName: string) {
+  public lockStageObject(targetName: string) {
     this.lockTransformTarget.push(targetName);
   }
 
-  private unlockStageObject(targetName: string) {
+  public unlockStageObject(targetName: string) {
     const index = this.lockTransformTarget.findIndex((name) => name === targetName);
     if (index >= 0) this.lockTransformTarget.splice(index, 1);
   }
@@ -1856,6 +1898,14 @@ export default class PixiStage {
       } else {
         const targetWidth = originalWidth * targetScale;
         const targetHeight = originalHeight * targetScale;
+        const fixedSlots = positioningType === 'M_3_0_0' || positioningType === 'M_3_1_0';
+        container.__cameraSlotX = positioningType === 'M_2_3'
+          ? { left: 0, center: 0, right: 0 }
+          : {
+            left: fixedSlots ? this.stageWidth / 2 - 430 : targetWidth / 2,
+            center: this.stageWidth / 2,
+            right: fixedSlots ? this.stageWidth / 2 + 430 : this.stageWidth - targetWidth / 2,
+          };
         // 立绘尽量贴底
         switch (positioningType) {
           case 'M_2_3':
@@ -1910,6 +1960,7 @@ export default class PixiStage {
           break;
       }
       container.addChild(childContainer);
+      this.reconcileMountedCameraAnchor(container);
     } catch (error) {
       console.error('设置容器初始位置失败:', error);
     }
@@ -1943,7 +1994,7 @@ export default class PixiStage {
 
   private updateTickerStatus() {
     // Keep resident actors, but stop their updates and canvas uploads while covered by the title.
-    if (webgalStore.getState().GUI.showTitle) {
+    if (webgalStore.getState().GUI.showTitle || !this.lightingPresentationActive) {
       this.currentApp?.ticker.stop();
       return;
     }
@@ -1954,7 +2005,7 @@ export default class PixiStage {
       this.isTickerUpdatePending = false;
       const app = this.currentApp;
       if (!app) return;
-      if (webgalStore.getState().GUI.showTitle) {
+      if (webgalStore.getState().GUI.showTitle || !this.lightingPresentationActive) {
         app.ticker.stop();
         return;
       }
@@ -1970,7 +2021,8 @@ export default class PixiStage {
           obj.sourceType === 'gif',
       );
 
-      const shouldRun = hasActiveAnimations || hasDynamicObjects;
+      this.lightingAnimating = !offlineExportHost && (lightingRuntime?.needsAnimation() ?? false);
+      const shouldRun = hasActiveAnimations || hasDynamicObjects || this.lightingAnimating;
 
       if (shouldRun) {
         if (!app.ticker.started) {
@@ -1980,6 +2032,7 @@ export default class PixiStage {
       } else {
         if (app.ticker.started) {
           app.ticker.stop();
+          this.updateLightingFrame();
           this.currentApp?.render();
           logger.debug('Ticker: STOPPED');
         } else {

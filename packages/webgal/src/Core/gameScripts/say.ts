@@ -140,6 +140,20 @@ export const say = (sentence: ISentence): IPerform => {
   const speaker = getStringArgByKey(sentence, 'speaker'); // 获取说话者
   const clear = getBooleanArgByKey(sentence, 'clear') ?? false; // 是否清除说话者
   const vocal = getStringArgByKey(sentence, 'vocal'); // 是否播放语音
+  const colorArg = getStringArgByKey(sentence, 'textColor');
+  const color = colorArg && /^#[0-9a-f]{6}$/i.test(colorArg) ? colorArg : '';
+  const colors = isConcat ? stageState.dialogColors ?? [] : [];
+  if (color !== (colors[0]?.color ?? '')) {
+    const prefix = isConcat ? stageState.showText : '';
+    stageStateManager.setStage('dialogColors', [{
+      at: prefix ? compileSentence(prefix, 0, true).reduce((count, line) => count + line.length, 0) : 0,
+      raw: Array.from(prefix).length,
+      color,
+    }, ...colors]);
+  } else if (!isConcat && stageState.dialogColors?.length) {
+    stageStateManager.setStage('dialogColors', []);
+  }
+
 
   // 如果是concat，那么就继承上一句的key，并且继承上一句对话。
   if (isConcat) {

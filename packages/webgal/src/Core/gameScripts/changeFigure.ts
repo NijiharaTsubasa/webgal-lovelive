@@ -20,6 +20,7 @@ import { baseBlinkParam, baseFocusParam, BlinkParam, FocusParam } from '@/Core/l
 import { DEFAULT_FIG_IN_DURATION, DEFAULT_FIG_OUT_DURATION, WEBGAL_NONE } from '../constants';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
 import { parseTransformFrame } from './parseTransformFrame';
+import { rememberFigureEffectPreview } from '@/Core/util/syncWithEditor/figureEffectPreview';
 /**
  * 更改立绘
  * @param sentence 语句
@@ -129,6 +130,7 @@ export function changeFigure(sentence: ISentence): IPerform {
   } else if (currentState[figureStateKeyByPosition[pos]] === sentence.content && !isBoundsChanged) {
     isIdentityChanged = false;
   }
+  rememberFigureEffectPreview(WebGAL.sceneManager?.sceneData.currentScene, id, sentence.startLine, content === '', isIdentityChanged);
   /**
    * 处理 Effects
    *
@@ -275,8 +277,8 @@ export function changeFigure(sentence: ISentence): IPerform {
     : null;
   const enterAnimationDuration = enterAnimationName ? getAnimateDuration(enterAnimationName) : 0;
   const enterAnimationKey = `${key}-softin`;
-
   return {
+    cameraEntry: enterAnimationTimeline,
     performName: isEntering ? `animation-${key}` : `enter-${key}`,
     duration,
     isHoldOn: false,

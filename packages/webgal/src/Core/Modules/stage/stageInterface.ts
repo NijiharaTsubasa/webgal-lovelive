@@ -210,6 +210,14 @@ export interface IFigureMetadata {
 
 type figureMetaData = Record<string, IFigureMetadata>;
 
+export interface DialogueColorRange {
+  /** Offset in parsed dialogue nodes. */
+  at: number;
+  /** Offset in the original text, in Unicode code points. */
+  raw: number;
+  color: string;
+}
+
 /**
  * @interface IStageState 游戏舞台数据接口
  */
@@ -228,6 +236,7 @@ export interface IStageState {
   figureAssociatedAnimation: Array<IFigureAssociatedAnimation>;
   isRead: boolean; // 是否已读
   showText: string; // 文字
+  dialogColors?: DialogueColorRange[];
   showTextSize: number; // 文字
   showName: string; // 人物名
   dialogueFigure?: string; // 当前对话关联的立绘 ID

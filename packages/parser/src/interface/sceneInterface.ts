@@ -41,6 +41,8 @@ export enum commandType {
   wait,
   callSteam, // 调用Steam功能
   return, // 从被调用的场景返回
+  setLighting = 9001,
+  setCamera = 9002,
 }
 
 /**

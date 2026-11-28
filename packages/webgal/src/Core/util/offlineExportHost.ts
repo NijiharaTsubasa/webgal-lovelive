@@ -7,6 +7,7 @@ interface OfflineExportHost {
   beforeNext(): boolean;
   scheduleAuto: typeof setTimeout;
   scheduleAssetMount(callback: () => void): void;
+  scheduleResourceTask?(callback: () => void, delay: number): void;
   characterFailed(error: unknown): void;
   shouldRenderGltfFrames?(): boolean;
 }

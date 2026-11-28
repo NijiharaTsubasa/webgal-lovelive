@@ -19,6 +19,7 @@ import { useSelector } from 'react-redux';
 
 import { WebGAL } from '@/Core/WebGAL';
 import { screenRotation } from '@/store/userDataInterface';
+import { usePlaybackHotkeys } from '@/hooks/useHotkey';
 
 /** 各固定角度对应的旋转角度（顺时针为正） */
 const screenRotationDegreeMap: Record<screenRotation, number> = {
@@ -31,6 +32,7 @@ const screenRotationDegreeMap: Record<screenRotation, number> = {
 
 export default function App() {
   const appRef = useRef<HTMLDivElement>(null);
+  usePlaybackHotkeys();
 
   const resize = () => {
     if (appRef.current === null) return;

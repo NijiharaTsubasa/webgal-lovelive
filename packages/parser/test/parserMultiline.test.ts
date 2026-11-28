@@ -6,6 +6,34 @@ import * as fsp from 'fs/promises';
 
 const parser = new SceneParser(() => { }, (fileName) => fileName, ADD_NEXT_ARG_LIST, SCRIPT_CONFIG);
 
+test("camera JSON preserves quoted separators and physical lines", () => {
+    const payload = { targets: { figures: ["角色 -左;组"] } };
+    const camera = JSON.stringify(payload, null, 2).replaceAll("\n", "\r\n");
+    const source = `前一句;\r\nsetCamera:${camera} -keep -next; 注释\r\n后一句;`;
+    const { sentenceList } = parser.parse(source, "editing", "test.txt");
+    const sentence = sentenceList[1];
+
+    expect(sentence.commandRaw).toBe("setCamera");
+    expect(JSON.parse(sentence.content)).toEqual(payload);
+    expect(sentence.args).toEqual([{ key: "keep", value: true }, { key: "next", value: true }]);
+    expect(sentence.inlineComment).toBe("注释");
+    expect(sentence.endLine).toBe(sentenceList.length - 2);
+    expect(sentenceList.at(-1)?.content).toBe("后一句");
+});
+
+test("camera parsing preserves payload whitespace and separates only its trailing arguments", () => {
+    const payload = '{ "targets" : { "figures" : ["id -left;["] } }';
+    const { sentenceList } = parser.parse(
+        ` \tsetCamera \t: \t${payload} -keep -continue; comment; tail\nsetCamera:${payload} junk; note`,
+        "editing", "test.txt",
+    );
+    expect(sentenceList[0]).toMatchObject({
+        commandRaw: "setCamera", content: payload, inlineComment: "comment; tail",
+        args: [{ key: "keep", value: true }, { key: "continue", value: true }],
+    });
+    expect(sentenceList[1]).toMatchObject({ content: `${payload} junk`, inlineComment: "note", args: [] });
+});
+
 test("parser-multiline-basic", async () => {
     const testScene = `changeFigure:a.png -left
   -next

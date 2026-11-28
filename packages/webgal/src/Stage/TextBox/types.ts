@@ -1,9 +1,11 @@
+import type { DialogueColorRange } from '@/Core/Modules/stage/stageInterface';
 import { EnhancedNode } from '@/Stage/TextBox/TextBox';
 
 export interface ITextboxProps {
   textArray: EnhancedNode[][];
   textDelay: number;
   currentConcatDialogPrev: string;
+  dialogColors?: DialogueColorRange[];
   currentDialogKey: string;
   isRead: boolean;
   isText: boolean;

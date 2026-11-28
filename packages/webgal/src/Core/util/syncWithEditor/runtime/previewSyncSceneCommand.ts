@@ -7,10 +7,17 @@ import { commitForward, forward } from '@/Core/controller/gamePlay/nextSentence'
 import { stopFast } from '@/Core/controller/gamePlay/fastSkip';
 import { sceneParser } from '@/Core/parser/sceneParser';
 import { logger } from '@/Core/util/logger';
-import { ISentence } from '@/Core/controller/scene/sceneInterface';
+import { commandType, ISentence } from '@/Core/controller/scene/sceneInterface';
+import { isCameraOfflineExport, isOrdinaryCameraPlayback, prepareCameraStageForPreview } from '@/Core/controller/stage/pixi/cameraStage';
+import { prepareOrdinaryCameraAnimations } from '@/Core/controller/gamePlay/ordinaryCameraCut';
+import { setCameraFastPreviewTarget } from '@/Core/gameScripts/setCamera';
+import { setLightingFastPreviewTarget } from '@/Core/gameScripts/setLighting';
+import { lightingRuntime } from '@/Core/Modules/lighting/lightingRuntime';
+import { offlineExportHost } from '@/Core/util/offlineExportHost';
 import { assetSetter, fileType } from '@/Core/util/gameAssetsAccess/assetSetter';
 import type { FastPreviewTimeoutPayload, SyncScenePayload, SyncSceneSettleMode } from '@/types/editorPreviewProtocol';
 import { applyPreviewDebugVariables } from './previewDebugVariables';
+import { cameraPreview } from './cameraPreview';
 
 export const FAST_PREVIEW_MAX_DURATION_MS = 500;
 const FAST_PREVIEW_TIMEOUT_CHECK_INTERVAL = 100;
@@ -36,10 +43,11 @@ export interface PreviewSyncSceneCommandCallbacks {
 interface RunFastPreviewOptions {
   onBeforeTargetScriptExecute?: () => void;
   isLatest?: () => boolean;
+  stopBeforeTarget?: boolean;
 }
 
 export function executePreviewSyncSceneCommand(
-  { sceneName, sentenceId, debugVariables, settleMode = 'normal' }: SyncScenePayload,
+  { sceneName, sentenceId, debugVariables, settleMode = 'normal', stopBeforeTarget }: SyncScenePayload,
   callbacks: PreviewSyncSceneCommandCallbacks = {},
 ): void {
   const isLatest = () => callbacks.isLatest?.() ?? true;
@@ -66,12 +74,14 @@ export function executePreviewSyncSceneCommand(
       }
 
       resetStage(true, true, { commitStageState: false });
+      lightingRuntime?.resetForReplay();
       applyPreviewDebugVariables(debugVariables);
       WebGAL.sceneManager.sceneData.currentScene = sceneParser(rawScene, sceneName, sceneUrl);
       const currentSceneName = WebGAL.sceneManager.sceneData.currentScene.sceneName;
       void runFastPreview(sentenceId, currentSceneName, callbacks.onFastPreviewTimeout, settleMode, {
         onBeforeTargetScriptExecute: callbacks.onBeforeTargetScriptExecute,
         isLatest: callbacks.isLatest,
+        stopBeforeTarget,
       })
         .then((result) => {
           if (!isLatest()) {
@@ -109,9 +119,10 @@ export async function runFastPreview(
   options: RunFastPreviewOptions = {},
 ): Promise<FastPreviewResult | null> {
   const isLatest = () => options.isLatest?.() ?? true;
-  const targetSentenceId = resolveStopSentenceId(sentenceId);
+  const targetSentenceId = options.stopBeforeTarget ? Math.max(0, sentenceId - 1) : resolveStopSentenceId(sentenceId);
   const fastPreviewStartTime = performance.now();
   const baseSceneStackDepth = WebGAL.sceneManager.sceneData.sceneStack.length;
+  cameraPreview.clearPreview();
   stopFast();
   WebGAL.gameplay.isFastPreview = true;
   let forwardCount = 0;
@@ -120,6 +131,11 @@ export async function runFastPreview(
   let timeoutElapsedMs = 0;
   let suspendedElapsedMs = 0;
   let didRunBeforeTargetScriptExecute = false;
+  let cameraPending = false;
+  const embeddedPreview = typeof window !== 'undefined' && window.parent !== window;
+  const needsCameraGeometry = offlineExportHost?.shouldRenderGltfFrames?.() !== false && (
+    options.stopBeforeTarget || (settleMode === 'immediate' && (embeddedPreview || isCameraOfflineExport()))
+  );
 
   const runBeforeTargetScriptExecute = (sceneName: string, nextSentenceId: number) => {
     if (
@@ -139,21 +155,48 @@ export async function runFastPreview(
   };
 
   try {
-    while (shouldContinueFastPreview(targetSentenceId, currentSceneName, baseSceneStackDepth)) {
+    while (shouldContinueFastPreview(targetSentenceId, currentSceneName, baseSceneStackDepth) || cameraPending) {
       if (!isLatest()) {
         return null;
       }
+      cameraPending = false;
 
       const prevSentenceId = WebGAL.sceneManager.sceneData.currentSentenceId;
       const prevSceneName = WebGAL.sceneManager.sceneData.currentScene.sceneName;
-      const isForwarded = forward({
-        scriptExecution: {
-          beforeSentenceExecute: ({ sceneName, sentenceId }) => {
-            // sync-scene 的 sentenceId 是目标语句执行后的停止指针，目标编辑语句是 sentenceId - 1。
-            runBeforeTargetScriptExecute(sceneName, sentenceId);
+      const assetWaitStarted = performance.now();
+      if (needsCameraGeometry && isCameraAt(prevSentenceId)) {
+        await prepareCameraStageForPreview(isLatest);
+      }
+      if (isOrdinaryCameraPlayback()) {
+        const limit = options.stopBeforeTarget && prevSceneName === currentSceneName ? targetSentenceId : Infinity;
+        const pending = prepareOrdinaryCameraAnimations(WebGAL.sceneManager.sceneData.currentScene, prevSentenceId, limit);
+        if (pending) await pending;
+      }
+      suspendedElapsedMs += performance.now() - assetWaitStarted;
+      if (!isLatest()) return null;
+      let isForwarded: boolean;
+      try {
+        isForwarded = forward({
+          scriptExecution: {
+            shouldStopBeforeSentence: ({ sceneName, sentenceId }) => {
+              if (options.stopBeforeTarget && sceneName === currentSceneName && sentenceId >= targetSentenceId) return true;
+              cameraPending = Boolean(needsCameraGeometry && isCameraAt(sentenceId) &&
+                (sceneName !== prevSceneName || sentenceId !== prevSentenceId));
+              return cameraPending;
+            },
+            beforeSentenceExecute: ({ sceneName, sentenceId }) => {
+              // sync-scene 的 sentenceId 是目标语句执行后的停止指针，目标编辑语句是 sentenceId - 1。
+              const isFastPreviewTarget = !options.stopBeforeTarget && sceneName === currentSceneName && sentenceId === targetSentenceId - 1;
+              setCameraFastPreviewTarget(isFastPreviewTarget);
+              setLightingFastPreviewTarget(isFastPreviewTarget);
+              runBeforeTargetScriptExecute(sceneName, sentenceId);
+            },
           },
-        },
-      });
+        });
+      } finally {
+        setCameraFastPreviewTarget(false);
+        setLightingFastPreviewTarget(false);
+      }
       forwardCount++;
       const postForwardSceneName = WebGAL.sceneManager.sceneData.currentScene.sceneName;
       const postForwardSentenceId = WebGAL.sceneManager.sceneData.currentSentenceId;
@@ -208,7 +251,12 @@ export async function runFastPreview(
     return null;
   }
 
-  await commitForward(true);
+  if (settleMode === 'immediate') WebGAL.gameplay.isFastPreview = true;
+  try {
+    await commitForward(true);
+  } finally {
+    if (settleMode === 'immediate' && isLatest()) WebGAL.gameplay.isFastPreview = false;
+  }
 
   const forwardedLineCount =
     WebGAL.sceneManager.sceneData.currentScene.sceneName === currentSceneName
@@ -255,6 +303,10 @@ function resolveStopSentenceId(sentenceId: number): number {
   }
 
   return stopSentenceId;
+}
+
+function isCameraAt(sentenceId: number): boolean {
+  return WebGAL.sceneManager.sceneData.currentScene.sentenceList[sentenceId]?.command === commandType.setCamera;
 }
 
 function shouldContinueFastPreview(sentenceId: number, currentSceneName: string, baseSceneStackDepth: number): boolean {

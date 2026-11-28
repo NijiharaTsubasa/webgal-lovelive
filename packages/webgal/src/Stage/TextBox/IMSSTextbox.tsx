@@ -1,5 +1,6 @@
+import { compileSentence } from './TextBox';
 import styles from './textbox.module.scss';
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { WebGAL } from '@/Core/WebGAL';
 import { ITextboxProps } from './types';
 import useApplyStyle from '@/hooks/useApplyStyle';
@@ -14,6 +15,7 @@ export default function IMSSTextbox(props: ITextboxProps) {
     textArray,
     textDelay,
     currentConcatDialogPrev,
+    dialogColors,
     currentDialogKey,
     isRead,
     isText,
@@ -48,6 +50,12 @@ export default function IMSSTextbox(props: ITextboxProps) {
       WebGAL.events.textSettle.off(settleText);
     };
   }, []);
+  const prefixCount = useMemo(
+    () => currentConcatDialogPrev
+      ? compileSentence(currentConcatDialogPrev, props.lineLimit).reduce((count, line) => count + line.length, 0)
+      : 0,
+    [currentConcatDialogPrev, props.lineLimit],
+  );
   let allTextIndex = 0;
   const nameElementList = showName.map((line, index) => {
     const textline = line.map((en, index) => {
@@ -138,15 +146,16 @@ export default function IMSSTextbox(props: ITextboxProps) {
       // }
       const outerClassName = applyStyle('outer', styles.outer);
       const readTextOuterClassName = isRead ? ` ${applyStyle('readTextOuter', styles.readTextOuter)}` : '';
-      let delay = allTextIndex * textDelay;
-      allTextIndex++;
-      let prevLength = currentConcatDialogPrev.length;
-      if (currentConcatDialogPrev !== '' && allTextIndex >= prevLength) {
-        delay = delay - prevLength * textDelay;
-      }
-      const styleClassName = ' ' + css(style);
+      const characterIndex = allTextIndex++;
+      const isSettled = characterIndex < prefixCount;
+      const delay = (isSettled ? characterIndex : characterIndex - prefixCount) * textDelay;
+      const color = dialogColors?.find((range) => range.at <= characterIndex)?.color;
+      const styleClassName = ' ' + css(
+        (color && !/(?:^|;)\s*color\s*:/i.test(style_alltext) ? 'color:' + color + ';' : '') + style,
+      );
       const styleAllText = ' ' + css(style_alltext);
-      if (allTextIndex < prevLength) {
+      const textClassName = outerClassName + readTextOuterClassName + styleClassName + styleAllText;
+      if (isSettled) {
         return (
           <span
             // data-text={e}
@@ -159,7 +168,7 @@ export default function IMSSTextbox(props: ITextboxProps) {
           >
             <span className={styles.zhanwei + styleAllText}>
               {e}
-            <span className={outerClassName + readTextOuterClassName + styleClassName + styleAllText}>{e}</span>
+              <span className={textClassName}>{e}</span>
               {isUseStroke && (
                 <span className={applyStyle('inner', styles.inner) + readTextInnerClassName + styleAllText}>{e}</span>
               )}
@@ -180,7 +189,7 @@ export default function IMSSTextbox(props: ITextboxProps) {
         >
           <span className={styles.zhanwei + styleAllText}>
             {e}
-            <span className={outerClassName + readTextOuterClassName + styleClassName + styleAllText}>{e}</span>
+            <span className={textClassName}>{e}</span>
             {isUseStroke && (
               <span className={applyStyle('inner', styles.inner) + readTextInnerClassName + styleAllText}>{e}</span>
             )}

@@ -19,6 +19,8 @@ import { pixi } from '@/Core/gameScripts/pixi';
 import { playEffect } from '@/Core/gameScripts/playEffect';
 import { playVideo } from '@/Core/gameScripts/playVideo';
 import { setAnimation } from '@/Core/gameScripts/setAnimation';
+import { setCamera } from '@/Core/gameScripts/setCamera';
+import { setLighting } from '@/Core/gameScripts/setLighting';
 import { setComplexAnimation } from '@/Core/gameScripts/setComplexAnimation';
 import { setFilter } from '@/Core/gameScripts/setFilter';
 import { setTempAnimation } from '@/Core/gameScripts/setTempAnimation';
@@ -70,6 +72,8 @@ export const SCRIPT_TAG_MAP = defineScripts({
   setTempAnimation: ScriptConfig(commandType.setTempAnimation, setTempAnimation),
   __commment: ScriptConfig(commandType.comment, comment, { next: true }),
   setTransform: ScriptConfig(commandType.setTransform, setTransform),
+  setCamera: ScriptConfig(commandType.setCamera, setCamera),
+  setLighting: ScriptConfig(commandType.setLighting, setLighting),
   setTransition: ScriptConfig(commandType.setTransition, setTransition, { next: true }),
   getUserInput: ScriptConfig(commandType.getUserInput, getUserInput),
   applyStyle: ScriptConfig(commandType.applyStyle, applyStyle, { next: true }),

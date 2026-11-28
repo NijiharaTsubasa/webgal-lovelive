@@ -368,6 +368,7 @@ function mergeBounds(target: PIXI.Rectangle, next: PIXI.Rectangle): void {
 }
 
 export class WebGALPixiContainer extends PIXI.Container {
+  public __cameraSlotX?: { left: number; center: number; right: number };
   public containerFilters = new Map<string, PIXI.Filter>();
   private filterToName = new Map<PIXI.Filter, string>();
 

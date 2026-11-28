@@ -4,7 +4,7 @@ import { WebGAL } from '@/Core/WebGAL';
 import omitBy from 'lodash/omitBy';
 import isUndefined from 'lodash/isUndefined';
 import PixiStage, { IAnimationObject } from '@/Core/controller/stage/pixi/PixiController';
-import { AnimationFrame } from '@/Core/Modules/animations';
+import type { PerformAnimationTimeline } from '@/Core/Modules/perform/performInterface';
 
 /**
  * 动画创建模板
@@ -13,7 +13,7 @@ import { AnimationFrame } from '@/Core/Modules/animations';
  * @param duration 持续时间
  */
 export function generateTimelineObj(
-  timeline: Array<AnimationFrame>,
+  timeline: PerformAnimationTimeline,
   targetKey: string,
   duration: number,
 ): IAnimationObject {
@@ -50,12 +50,15 @@ export function generateTimelineObj(
       ease: easeArray,
       onUpdate: (updateValue) => {
         if (container && !container.destroyed) {
-          const { scaleX, scaleY, ...val } = updateValue;
+          const { scaleX, scaleY, x, y, ...appearance } = updateValue;
+          const val = timeline.cameraGeometry ? appearance : { ...appearance, x, y };
           // @ts-ignore
           PixiStage.assignTransform(container, omitBy(val, isUndefined));
           // 因为 popmotion 不能用嵌套，scale 要手动设置
-          if (!isUndefined(scaleX)) container.scale.x = scaleX;
-          if (!isUndefined(scaleY)) container.scale.y = scaleY;
+          if (!timeline.cameraGeometry) {
+            if (!isUndefined(scaleX)) container.scale.x = scaleX;
+            if (!isUndefined(scaleY)) container.scale.y = scaleY;
+          }
         }
       },
     });
@@ -71,10 +74,10 @@ export function generateTimelineObj(
     if (target?.pixiContainer && !target.pixiContainer.destroyed) {
       // 不能赋值到 position，因为 x 和 y 被 WebGALPixiContainer 代理，而 position 属性没有代理
       const { position, scale, ...state } = getStartStateEffect();
-      const assignValue = omitBy({ x: position?.x, y: position?.y, ...state }, isUndefined);
+      const assignValue = omitBy(timeline.cameraGeometry ? state : { x: position?.x, y: position?.y, ...state }, isUndefined);
       // @ts-ignore
       PixiStage.assignTransform(target?.pixiContainer, assignValue);
-      if (scale && target?.pixiContainer) {
+      if (!timeline.cameraGeometry && scale && target?.pixiContainer) {
         if (!isUndefined(scale?.x)) {
           target.pixiContainer.scale.x = scale.x;
         }
@@ -95,10 +98,10 @@ export function generateTimelineObj(
       // 不能赋值到 position，因为 x 和 y 被 WebGALPixiContainer 代理，而 position 属性没有代理
       // 不能赋值到 position，因为 x 和 y 被 WebGALPixiContainer 代理，而 position 属性没有代理
       const { position, scale, ...state } = getEndStateEffect();
-      const assignValue = omitBy({ x: position?.x, y: position?.y, ...state }, isUndefined);
+      const assignValue = omitBy(timeline.cameraGeometry ? state : { x: position?.x, y: position?.y, ...state }, isUndefined);
       // @ts-ignore
       PixiStage.assignTransform(target?.pixiContainer, assignValue);
-      if (scale && target?.pixiContainer) {
+      if (!timeline.cameraGeometry && scale && target?.pixiContainer) {
         if (!isUndefined(scale?.x)) {
           target.pixiContainer.scale.x = scale.x;
         }

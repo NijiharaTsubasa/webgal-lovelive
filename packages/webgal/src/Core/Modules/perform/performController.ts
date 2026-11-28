@@ -23,6 +23,7 @@ export class PerformController {
   private pendingPerformList: Array<IPendingPerform> = [];
   private isCollectingPerforms = false;
   private stopTimeoutMap = new WeakMap<IPerform, ReturnType<typeof setTimeout>>();
+  private continueEpoch = 0;
 
   /**
    * 判断 perform 名称是否匹配（支持前缀匹配，用于清理并行演出）
@@ -132,7 +133,7 @@ export class PerformController {
    *
    * @param goNextWhenOver 是否消费被结算演出的 goNextWhenOver 标记。
    */
-  public settleNonHoldPerforms(goNextWhenOver = true) {
+  public settleNonHoldPerforms(goNextWhenOver = true, keepCameraEntries = false) {
     let isGoNext = false;
     for (let i = 0; i < this.performList.length; i++) {
       const e = this.performList[i];
@@ -140,7 +141,7 @@ export class PerformController {
         if (e.goNextWhenOver) {
           isGoNext = true;
         }
-        if (!e.skipNextCollect) {
+        if (!e.skipNextCollect && !(keepCameraEntries && e.cameraEntry)) {
           this.stopStartedPerform(e);
           this.clearPerformTimeout(e);
           this.performList.splice(i, 1);
@@ -184,6 +185,15 @@ export class PerformController {
     if (hasContinue) perform.goNextWhenOver = true;
 
     this.performList.push(perform);
+  }
+
+  public getPerformByName(name: string): IPerform | undefined {
+    return this.pendingPerformList.find(({ perform }) => perform.performName === name)?.perform
+      ?? this.performList.find((perform) => perform.performName === name);
+  }
+
+  public getPendingPerforms(): readonly IPendingPerform[] {
+    return this.pendingPerformList;
   }
 
   public unmountPerform(name: string, force = false) {
@@ -286,7 +296,7 @@ export class PerformController {
     this.erasePerformFromState(perform.performName);
     stageStateManager.commit();
     if (perform.goNextWhenOver) {
-      this.goNextWhenOver();
+      this.goNextWhenOver(undefined, perform.performName === 'webgal-camera');
     }
   }
 
@@ -295,6 +305,7 @@ export class PerformController {
   }
 
   public removeAllPerform() {
+    this.continueEpoch++;
     this.pendingPerformList = [];
     for (const e of this.performList) {
       this.clearPerformTimeout(e);
@@ -323,7 +334,8 @@ export class PerformController {
    * goNextWhenOver 不等于无条件跳下一句；它仍然必须等待所有 blockingNext 演出结束。
    * 等待完成后使用 continueSentence，避免触发 userInteractNext，也避免把自然结束误当成用户点击。
    */
-  private goNextWhenOver = () => {
+  private goNextWhenOver = (epoch = this.continueEpoch, keepCameraEntries = false) => {
+    if (epoch !== this.continueEpoch) return;
     let isBlockingNext = false;
     this.performList?.forEach((e) => {
       if (e.blockingNext())
@@ -332,9 +344,9 @@ export class PerformController {
     });
     if (isBlockingNext) {
       // 有阻塞，提前结束
-      setTimeout(this.goNextWhenOver, 100);
+      setTimeout(() => this.goNextWhenOver(epoch, keepCameraEntries), 100);
     } else {
-      continueSentence();
+      continueSentence(keepCameraEntries);
     }
   };
 }

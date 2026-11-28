@@ -7,6 +7,7 @@ import { WebGAL } from '@/Core/WebGAL';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
 import cloneDeep from 'lodash/cloneDeep';
 import { beginCharacterLoading, cancelCharacterLoading, commitPreviewCharacters, isCharacterLoadingBusy, prepareStageCharacters, tryPrepareStageCharacters } from '@/Core/util/sceneCharacterLoading';
+import { advanceOrdinaryCameraCut, cancelOrdinaryCameraCut, isOrdinaryCameraCutPending } from './ordinaryCameraCut';
 
 /**
  * 执行一次推进前检查。
@@ -20,7 +21,7 @@ import { beginCharacterLoading, cancelCharacterLoading, commitPreviewCharacters,
  * @param continueAfterSettling 是否在清理普通非 hold 演出后继续推进。
  * @returns true 表示可以继续调用 forward/commitForward。
  */
-export const preForward = (continueAfterSettling = false) => {
+export const preForward = (continueAfterSettling = false, keepCameraEntries = false) => {
   if (isCharacterLoadingBusy()) return false;
   if (WebGAL.sceneManager.lockSceneWrite) {
     logger.warn('next 被场景切换阻塞！');
@@ -36,7 +37,7 @@ export const preForward = (continueAfterSettling = false) => {
   if (hasUnsettledNonHoldPerform) {
     logger.debug('提前结束被触发，现在清除普通演出');
     // 用户 next 不消费 goNextWhenOver；内部继续推进会自己接着 forward，避免重复触发下一步。
-    WebGAL.gameplay.performController.settleNonHoldPerforms(!continueAfterSettling);
+    WebGAL.gameplay.performController.settleNonHoldPerforms(!continueAfterSettling, keepCameraEntries);
     return continueAfterSettling;
   }
 
@@ -99,6 +100,7 @@ interface PendingBatch {
 let pendingBatch: PendingBatch | undefined;
 export const cancelPendingForward = () => {
   pendingBatch = undefined;
+  cancelOrdinaryCameraCut();
   cancelCharacterLoading();
 };
 
@@ -147,18 +149,20 @@ export const commitForward = async (preview = false): Promise<void> => {
  * 它不会触发 userInteractNext，因此不会把“内部自动继续”误判为用户点击。
  * 如果当前只剩可提前结束的非 hold 演出，会先结算它们并继续执行下一条语句。
  */
-export const continueSentence = async () => {
+export const continueSentence = async (keepCameraEntries = false) => {
   const GUIState = webgalStore.getState().GUI;
-  if (GUIState.showTitle) {
+  if (GUIState.showTitle || isOrdinaryCameraCutPending()) {
     return;
   }
 
-  if (!preForward(true)) {
+  if (!preForward(true, keepCameraEntries)) {
     return;
   }
 
   if (pendingBatch) { await commitForward(); return; }
-  if (forward() && !WebGAL.sceneManager.lockSceneWrite) await commitForward();
+  await advanceOrdinaryCameraCut(async () => {
+    if (forward() && !WebGAL.sceneManager.lockSceneWrite) await commitForward();
+  });
 };
 
 /**
@@ -170,7 +174,7 @@ export const continueSentence = async () => {
  */
 export const nextSentence = async () => {
   if (offlineExportHost?.beforeNext() === false) return;
-  if (isCharacterLoadingBusy()) return;
+  if (isCharacterLoadingBusy() || isOrdinaryCameraCutPending()) return;
   WebGAL.events.userInteractNext.emit();
 
   const GUIState = webgalStore.getState().GUI;
@@ -183,5 +187,7 @@ export const nextSentence = async () => {
   }
 
   if (pendingBatch) { await commitForward(); return; }
-  if (forward() && !WebGAL.sceneManager.lockSceneWrite) await commitForward();
+  await advanceOrdinaryCameraCut(async () => {
+    if (forward() && !WebGAL.sceneManager.lockSceneWrite) await commitForward();
+  });
 };

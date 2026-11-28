@@ -1,3 +1,5 @@
+import { prepareJsonCommandSceneText } from './jsonCommandScript';
+
 /**
  * Preprocessor for scene text.
  *
@@ -9,7 +11,7 @@
  * @returns The processed scene text
  */
 export function sceneTextPreProcess(sceneText: string): string {
-  let lines = sceneText.replaceAll('\r', '').split('\n');
+  let lines = prepareJsonCommandSceneText(sceneText).split('\n');
 
   lines = sceneTextPreProcessPassOne(lines);
   lines = sceneTextPreProcessPassTwo(lines);

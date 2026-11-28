@@ -1,5 +1,6 @@
 import { startFast, startTemporaryFast, stopAll, stopFast } from '@/Core/controller/gamePlay/fastSkip';
 import { nextSentence } from '@/Core/controller/gamePlay/nextSentence';
+import { switchAuto } from '@/Core/controller/gamePlay/autoPlay';
 import { fastSaveGame } from '@/Core/controller/storage/fastSaveLoad';
 import { setStorage } from '@/Core/controller/storage/storageController';
 import { WebGAL } from '@/Core/WebGAL';
@@ -7,9 +8,12 @@ import { useGenSyncRef } from '@/hooks/useGenSyncRef';
 import { useMounted, useUnMounted, useUpdated } from '@/hooks/useLifeCycle';
 import { componentsVisibility, MenuPanelTag } from '@/store/guiInterface';
 import { setVisibility } from '@/store/GUIReducer';
-import { RootState } from '@/store/store';
+import { RootState, webgalStore } from '@/store/store';
 import { setOptionData } from '@/store/userDataReducer';
 import styles from '@/UI/Backlog/backlog.module.scss';
+import bangControls from '@/UI/BottomControlPanel/bangBottomControlPanel.module.scss';
+import controls from '@/UI/BottomControlPanel/bottomControlPanel.module.scss';
+import filmControls from '@/UI/BottomControlPanel/bottomControlPanelFilm.module.scss';
 import throttle from 'lodash/throttle';
 import { useCallback, useEffect, useRef } from 'react';
 import { useDispatch } from 'react-redux';
@@ -47,6 +51,90 @@ export function useHotkey(opt?: HotKeyType) {
   useFastSaveBeforeUnloadPage();
   useSpaceAndEnter();
   useToggleFullScreen();
+}
+
+export function usePlaybackHotkeys() {
+  useEffect(() => {
+    let hidden = false;
+    const style = document.createElement('style');
+    style.textContent = [
+      `html.bf-recording .${controls.main}`,
+      `html.bf-recording .${bangControls.main}`,
+      `html.bf-recording .${filmControls.tag}`,
+      `html.bf-recording .${filmControls.container}`,
+      'html.bf-recording #Button_ControlPanel_auto',
+    ].join(',') + '{visibility:hidden!important;pointer-events:none!important}';
+    document.head.appendChild(style);
+
+    const available = () => {
+      const gui = webgalStore.getState().GUI;
+      return !gui.showTitle && !gui.showMenuPanel && !gui.showBacklog &&
+        !gui.showPanicOverlay && !gui.showGlobalDialog;
+    };
+
+    function hide(value = !hidden) {
+      hidden = value;
+      document.documentElement.classList.toggle('bf-recording', hidden);
+      webgalStore.dispatch(setVisibility({ component: 'controlsVisibility', visibility: !hidden }));
+      return hidden;
+    }
+
+    function start() {
+      if (!available()) return false;
+      hide(true);
+      if (!WebGAL.gameplay.isAuto) switchAuto();
+      return true;
+    }
+
+    const shortcuts = {
+      hide,
+      start,
+      auto() {
+        if (available()) switchAuto();
+        return WebGAL.gameplay.isAuto;
+      },
+      status: () => ({ hidden, auto: WebGAL.gameplay.isAuto }),
+      handle(code: string, shift = false) {
+        if (!available()) return false;
+        if (code === 'KeyH') {
+          hide();
+          return true;
+        }
+        if (code !== 'KeyA') return false;
+        if (host.__BFT_PREVIEW) {
+          window.parent.postMessage({ type: 'beifeng:shortcut', code, shift }, location.origin);
+        } else if (shift) {
+          start();
+        } else {
+          switchAuto();
+        }
+        document.documentElement.dataset.bftShortcut = JSON.stringify(shortcuts.status());
+        return true;
+      },
+    };
+
+    const host = window as Window & {
+      __BFT_PREVIEW?: boolean;
+      BeifengShortcuts?: typeof shortcuts;
+    };
+    host.BeifengShortcuts = shortcuts;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+      if (event.target instanceof Element &&
+          event.target.closest('input,textarea,select,[contenteditable="true"],.monaco-editor')) return;
+      if (shortcuts.handle(event.code, event.shiftKey)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown, true);
+      style.remove();
+      if (host.BeifengShortcuts === shortcuts) delete host.BeifengShortcuts;
+    };
+  }, []);
 }
 
 /**

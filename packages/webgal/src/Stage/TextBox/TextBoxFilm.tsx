@@ -14,10 +14,11 @@ export const TextBoxFilm = () => {
   const size = userDataState.optionData.textSize * 50 + 200 + '%';
 
   // 拆字
-  const textArray: Array<string> = stageState.showText.split('');
+  const textArray: Array<string> = Array.from(stageState.showText);
   const textElementList = textArray.map((e, index) => {
+    const color = stageState.dialogColors?.find((range) => range.raw <= index)?.color || undefined;
     let delay = index * textDelay;
-    let prevLength = stageState.currentConcatDialogPrev.length;
+    let prevLength = Array.from(stageState.currentConcatDialogPrev).length;
     if (stageState.currentConcatDialogPrev !== '' && index >= prevLength) {
       delay = delay - prevLength * textDelay;
     }
@@ -27,7 +28,7 @@ export const TextBoxFilm = () => {
           id={`${delay}`}
           className={styles.TextBox_textElement_Settled}
           key={stageState.currentDialogKey + index}
-          style={{ animationDelay: `${delay}ms` }}
+          style={{ animationDelay: `${delay}ms`, color }}
         >
           {e}
         </span>
@@ -38,7 +39,7 @@ export const TextBoxFilm = () => {
         id={`${delay}`}
         className={styles.TextBox_textElement_start}
         key={stageState.currentDialogKey + index}
-        style={{ animationDelay: `${delay}ms` }}
+        style={{ animationDelay: `${delay}ms`, color }}
       >
         {e}
       </span>

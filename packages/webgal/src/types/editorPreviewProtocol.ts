@@ -105,6 +105,7 @@ export interface SyncScenePayload {
   debugVariables?: DebugVariable[];
   transformBaselineRevision?: string;
   settleMode?: SyncSceneSettleMode;
+  stopBeforeTarget?: boolean;
 }
 
 export interface RunSceneContentPayload {
@@ -125,6 +126,8 @@ export interface SetEffectPayload {
   target: string;
   transform?: Transform;
   phase?: SetEffectPhase;
+  figureOrigin?: { startLine: number; sceneName: string };
+  writeDefault?: boolean;
 }
 
 export interface SetFontOptimizationPayload {

@@ -10,11 +10,12 @@ import { bindExtraFunc } from '@/Core/util/coreInitialFunction/bindExtraFunc';
 import { startPreviewSyncRuntime } from '@/Core/util/syncWithEditor/previewSyncRuntime';
 import PixiStage from '@/Core/controller/stage/pixi/PixiController';
 import { syncPixiStageState } from '@/Core/controller/stage/pixi/syncPixiStageState';
-import axios from 'axios';
+import { initializeUserAnimations } from '@/Core/controller/gamePlay/ordinaryCameraCut';
 import { __INFO } from '@/config/info';
 import { WebGAL } from '@/Core/WebGAL';
 import { loadTemplate } from '@/Core/util/coreInitialFunction/templateLoader';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
+import { installLightingRuntime } from '@/Core/Modules/lighting/lightingRuntime';
 import { autoFastSaveGame } from './controller/storage/fastSaveLoad';
 import { useIsWaiting } from './controller/gamePlay/isWaiting';
 
@@ -45,7 +46,7 @@ export const initializeScript = async (): Promise<void> => {
   // 获得 userAnimation
   loadStyle('./game/userStyleSheet.css');
   // 获得 user Animation
-  getUserAnimation();
+  initializeUserAnimations();
   // 获取start场景
   const sceneUrl: string = assetSetter('start.txt', fileType.scene);
   // 场景写入到运行时
@@ -66,6 +67,7 @@ export const initializeScript = async (): Promise<void> => {
     if (options.syncPixiStage) prefetchCurrentSceneByProgress();
     if (options.notifyReact) autoFastSaveGame();
   });
+  installLightingRuntime(WebGAL);
 
   /**
    * iOS 设备 卸载所有 Service Worker
@@ -94,21 +96,4 @@ function loadStyle(url: string) {
   link.href = url;
   const head = document.getElementsByTagName('head')[0];
   head.appendChild(link);
-}
-
-function getUserAnimation() {
-  axios.get('./game/animation/animationTable.json').then((res) => {
-    const animations: Array<string> = res.data;
-    for (const animationName of animations) {
-      axios.get(`./game/animation/${animationName}.json`).then((res) => {
-        if (res.data) {
-          const userAnimation = {
-            name: animationName,
-            effects: res.data,
-          };
-          WebGAL.animationManager.addAnimation(userAnimation);
-        }
-      });
-    }
-  });
 }

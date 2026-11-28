@@ -42,6 +42,7 @@ import { baseTransform } from '@/Core/Modules/stage/stageInterface';
 import type { IStageState, ITransform } from '@/Core/Modules/stage/stageInterface';
 import { applyStageEffectToTarget } from '@/Core/controller/stage/pixi/syncPixiStageState';
 import { mergeSetEffectPreviewTransform } from './previewSetEffectTransform';
+import { allowsFigureEffectPreview } from './figureEffectPreview';
 import { requestEmbeddedLaunchId } from './runtime/embeddedPreviewBootstrap';
 import {
   createPreviewSyncTransport,
@@ -49,6 +50,7 @@ import {
   PreviewSyncTransportSocket,
 } from './runtime/previewSyncTransport';
 import { executePreviewSyncSceneCommand } from './runtime/previewSyncSceneCommand';
+import { cameraPreview } from './runtime/cameraPreview';
 import { setDebugTextReadMode } from '@/Core/Modules/readHistory';
 import { applyPreviewDebugVariables } from './runtime/previewDebugVariables';
 import { handleReferenceBoxQuery } from './runtime/handlers/referenceBoxQueryHandler';
@@ -256,6 +258,7 @@ export const startPreviewSyncRuntime = () => {
   };
 
   const handleSyncScene = (payload: SyncScenePayload) => {
+    cameraPreview.clearPreview();
     const syncSceneRevision = startSyncSceneTransaction();
     const isLatestSyncScene = () => isActiveSyncSceneRevision(syncSceneRevision);
     setEffectBaselines.clear();
@@ -313,6 +316,7 @@ export const startPreviewSyncRuntime = () => {
   };
 
   const handleRunSnippet = (payload: RunSnippetPayload) => {
+    cameraPreview.clearPreview();
     cancelActiveSyncScene();
     setEffectBaselines.clear();
     targetTransformBaselines.invalidateCurrentRevision();
@@ -348,6 +352,7 @@ export const startPreviewSyncRuntime = () => {
   };
 
   const handleRunSceneContent = (payload: RunSceneContentPayload) => {
+    cameraPreview.clearPreview();
     cancelActiveSyncScene();
     setEffectBaselines.clear();
     targetTransformBaselines.invalidateCurrentRevision();
@@ -378,20 +383,24 @@ export const startPreviewSyncRuntime = () => {
     setDebugTextReadMode(payload.isRead);
   };
 
-  const getSetEffectBaseline = (target: string): ITransform => {
+  const getSetEffectBaseline = (target: string, writeDefault = false): ITransform => {
+    if (writeDefault) return mergeSetEffectPreviewTransform(baseTransform);
     const cachedBaseline = setEffectBaselines.get(target);
     if (cachedBaseline) {
       return cachedBaseline;
     }
 
-    const baselineOverride = targetTransformBaselines.getReadyTransformBaselineOverride(target);
+    const baselineOverride = targetTransformBaselines.getReadyTransformBaselineOverride(target) ??
+      stageStateManager.getViewStageState().effects.find((effect) => effect.target === target)?.transform;
     const baseline = mergeSetEffectPreviewTransform(baseTransform, baselineOverride);
     setEffectBaselines.set(target, baseline);
     return baseline;
   };
 
   const handleSetEffect = (payload: SetEffectPayload) => {
-    const baseline = getSetEffectBaseline(payload.target);
+    if (!allowsFigureEffectPreview(WebGAL.sceneManager.sceneData.currentScene, payload)) return;
+    cameraPreview.clearPreview();
+    const baseline = getSetEffectBaseline(payload.target, payload.writeDefault);
     const newTransform = mergeSetEffectPreviewTransform(baseline, payload.transform);
     WebGAL.gameplay.pixiStage?.removeAnimationByTargetKey(payload.target);
     if (payload.phase === 'preview') {

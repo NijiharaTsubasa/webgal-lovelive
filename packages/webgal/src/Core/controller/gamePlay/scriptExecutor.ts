@@ -21,6 +21,7 @@ export interface ScriptExecutionContext {
 
 export interface ScriptExecutionOptions {
   beforeSentenceExecute?: (context: ScriptExecutionContext) => void;
+  shouldStopBeforeSentence?: (context: ScriptExecutionContext) => boolean;
 }
 
 export const whenChecker = (whenValue: string | undefined): boolean => {
@@ -63,10 +64,12 @@ export const scriptExecutor = (depth = 0, options: ScriptExecutionOptions = {}) 
     return;
   }
   const sentenceId = WebGAL.sceneManager.sceneData.currentSentenceId;
-  options.beforeSentenceExecute?.({
+  const executionContext = {
     sceneName: WebGAL.sceneManager.sceneData.currentScene.sceneName,
     sentenceId,
-  });
+  };
+  if (options.shouldStopBeforeSentence?.(executionContext)) return;
+  options.beforeSentenceExecute?.(executionContext);
   const currentScript: ISentence = cloneDeep(WebGAL.sceneManager.sceneData.currentScene.sentenceList[sentenceId]);
 
   const interpolationOneItem = (content: string): string => {
@@ -87,7 +90,9 @@ export const scriptExecutor = (depth = 0, options: ScriptExecutionOptions = {}) 
    * Variable interpolation
    */
   const variableInterpolation = () => {
-    currentScript.content = interpolationOneItem(currentScript.content);
+    if (currentScript.command !== commandType.setCamera && currentScript.command !== commandType.setLighting) {
+      currentScript.content = interpolationOneItem(currentScript.content);
+    }
 
     currentScript.args.forEach((arg) => {
       if (arg.value && typeof arg.value === 'string') {

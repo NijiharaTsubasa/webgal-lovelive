@@ -1,4 +1,7 @@
 import { WEBGAL_NONE } from '@/Core/constants';
+import type { AnimationFrame } from '@/Core/Modules/animations';
+
+export type PerformAnimationTimeline = AnimationFrame[] & { cameraGeometry?: boolean };
 
 /**
  * 描述演出的接口，主要用于控制演出，而不是执行（在演出开始时被调用演出的执行器返回）
@@ -17,6 +20,7 @@ export interface IPerform {
   isStarted?: boolean;
   // 卸载演出的函数
   stopFunction: () => void;
+  cameraEntry?: PerformAnimationTimeline | null;
   // 是否阻塞用户/内部继续推进。为 true 时，next/forward/continue 都不能执行下一条语句。
   blockingNext: () => boolean;
   // 是否阻塞自动播放计时器触发下一步；只影响 autoPlay，不影响用户点击或内部继续推进。

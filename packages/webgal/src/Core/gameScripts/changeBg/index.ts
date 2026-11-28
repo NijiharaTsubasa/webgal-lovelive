@@ -17,6 +17,7 @@ import { DEFAULT_BG_OUT_DURATION } from '@/Core/constants';
 import localforage from 'localforage';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
 import { parseTransformFrame } from '../parseTransformFrame';
+import { isHardCameraCut } from '@/Core/controller/gamePlay/ordinaryCameraCut';
 
 /**
  * 进行背景图片的切换
@@ -135,15 +136,16 @@ export const changeBg = (sentence: ISentence): IPerform => {
     : null;
   const enterAnimationDuration = enterAnimationName ? getAnimateDuration(enterAnimationName) : 0;
   const enterAnimationKey = 'bg-main-softin';
-
   return {
+    cameraEntry: enterAnimationTimeline,
     performName: isEntering ? `animation-bg-main` : `bg-main-${sentence.content}`,
     duration,
     isHoldOn: false,
     startFunction: () => {
       if (!enterAnimationTimeline || WebGAL.gameplay.skipAnimation) return;
       const animationObject = generateTimelineObj(enterAnimationTimeline, 'bg-main', enterAnimationDuration);
-      WebGAL.gameplay.pixiStage?.registerAnimation(animationObject, enterAnimationKey, 'bg-main');
+      if (isHardCameraCut() && enterAnimationDuration <= 1) animationObject.setEndState();
+      else WebGAL.gameplay.pixiStage?.registerAnimation(animationObject, enterAnimationKey, 'bg-main');
     },
     stopFunction: () => {
       WebGAL.gameplay.pixiStage?.removeAnimation(enterAnimationKey);

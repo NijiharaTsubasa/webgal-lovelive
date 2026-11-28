@@ -17,6 +17,7 @@ import { isGltfCharacterUrl } from '@/Core/Modules/gltf/gltfCharacter';
 import { resolveFigureConfig } from '@/Core/Modules/gltf/fixedGltfResources';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
 import { hasPreparedGltfCharacter } from '@/Core/Modules/gltf/gltfSceneResidency';
+import { applyCameraCutExitPose, captureCameraCutExitPose } from '@/Core/controller/gamePlay/ordinaryCameraCut';
 
 interface ISyncFigureSlotPayload {
   key: string;
@@ -53,6 +54,7 @@ function getEnterDuration(stageState: IStageState, target: string, isBg: boolean
 
 export function syncPixiStageState(stageState: IStageState, options: IResolvedStageCommitOptions) {
   if (options.syncPixiStage) {
+    if (!options.skipAnimation) captureCameraCutExitPose(stageState.bgName);
     syncBg(stageState, options.skipAnimation);
     syncFigures(stageState, options.skipAnimation);
     syncLive2d(stageState);
@@ -60,6 +62,7 @@ export function syncPixiStageState(stageState: IStageState, options: IResolvedSt
   }
   if (options.applyPixiEffects) {
     applyStageEffects(stageState.effects);
+    applyCameraCutExitPose();
   }
 }
 
@@ -287,6 +290,7 @@ function removeFig(figObj: IStageObject, enterTikerKey: string, skipAnimation: b
   }
   const oldFigKey = figObj.key;
   const figLeaveAniKey = oldFigKey + '-off';
+  figObj.lightingReceiverKey = oldFigKey;
   figObj.key = oldFigKey + '-' + figObj.uuid + '-off';
   const figKey = figObj.key;
   pixiStage.removeStageObjectByKey(oldFigKey);

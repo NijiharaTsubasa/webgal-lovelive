@@ -163,8 +163,14 @@ export async function addSpineFigureImpl(
           thisFigureContainer.setBaseY(this.stageHeight / 2 + (this.stageHeight - targetHeight) / 2);
         }
         thisFigureContainer.setBaseX(getFigureBaseX(presetPosition, this.stageWidth, targetWidth));
+        thisFigureContainer.__cameraSlotX = {
+          left: getFigureBaseX('left', this.stageWidth, targetWidth),
+          center: getFigureBaseX('center', this.stageWidth, targetWidth),
+          right: getFigureBaseX('right', this.stageWidth, targetWidth),
+        };
         thisFigureContainer.pivot.set(0, this.stageHeight / 2);
         thisFigureContainer.addChild(figureSprite);
+        this.reconcileMountedCameraAnchor(thisFigureContainer);
         this.notifyTargetReferenceBoxChanged(key);
       }
     }, 0);
@@ -258,6 +264,7 @@ export async function addSpineBgImpl(this: PixiStage, key: string, url: string) 
 
         // 挂载
         thisBgContainer.addChild(bgSprite);
+        this.reconcileMountedCameraAnchor(thisBgContainer);
         this.notifyTargetReferenceBoxChanged(key);
       }
     }, 0);

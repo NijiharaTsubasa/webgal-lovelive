@@ -99,6 +99,7 @@ export const TextBox = () => {
       showName={showName}
       isHasName={isHasName}
       currentConcatDialogPrev={currentConcatDialogPrev}
+      dialogColors={stageState.dialogColors}
       fontSize={size}
       currentDialogKey={currentDialogKey}
       isSafari={isSafari}
