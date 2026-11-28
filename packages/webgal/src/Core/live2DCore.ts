@@ -68,7 +68,27 @@ export class Live2DCore {
           console.warn('live2d plugin load failed');
           return;
         }
-        const { Live2DModel, SoundManager, config } = await import('pixi-live2d-display-webgal');
+        const { Cubism2InternalModel, Live2DFactory, Live2DModel, SoundManager, config } = await import(
+          'pixi-live2d-display-webgal'
+        );
+        Live2DFactory.live2DModelMiddlewares.push(async ({ internalModel }, next) => {
+          if (internalModel instanceof Cubism2InternalModel) {
+            const { coreModel } = internalModel;
+            const modelContext = coreModel.getModelContext() as ReturnType<typeof coreModel.getModelContext> & {
+              update(): void;
+              preDraw(drawParam: typeof coreModel.drawParamWebGL): void;
+            };
+            const draw = coreModel.draw.bind(coreModel);
+            // The lighting pass advances the pose before binding its render target.
+            // Prepare clipping on each draw, when Pixi has bound the target for that pass.
+            coreModel.update = () => modelContext.update();
+            coreModel.draw = () => {
+              modelContext.preDraw(coreModel.drawParamWebGL);
+              draw();
+            };
+          }
+          await next();
+        });
         this.Live2DModel = Live2DModel;
         this.SoundManager = SoundManager;
         this.Config = config;
