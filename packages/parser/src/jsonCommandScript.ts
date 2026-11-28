@@ -2,7 +2,7 @@ import { commandType, type ISentence } from './interface/sceneInterface';
 import type { fileType } from './interface/assets';
 import { argsParser } from './scriptParser/argsParser';
 
-const jsonCommand = /^\s*(setCamera|setLighting)\s*:/;
+const jsonCommand = /^\s*(setCamera|setHandheld|setWind|setLighting)\s*:/;
 
 function scanJsonEnd(text: string): number {
   const first = text[0];
@@ -69,7 +69,7 @@ export function parseJsonCommandSentence(
     inlineComment = '';
   }
   return {
-    command: commandRaw === 'setLighting' ? commandType.setLighting : commandType.setCamera,
+    command: commandType[commandRaw as 'setCamera' | 'setHandheld' | 'setWind' | 'setLighting'],
     commandRaw,
     content,
     args: remainder.trim() ? argsParser(remainder, assetSetter) : [],

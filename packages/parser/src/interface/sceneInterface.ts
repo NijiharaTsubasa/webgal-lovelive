@@ -43,6 +43,8 @@ export enum commandType {
   return, // 从被调用的场景返回
   setLighting = 9001,
   setCamera = 9002,
+  setHandheld = 9011,
+  setWind = 9012,
 }
 
 /**

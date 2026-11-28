@@ -1,0 +1,241 @@
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+const PIXI = require('pixi.js');
+const ts = require('typescript');
+
+const sourceDir = path.resolve(__dirname, '../src/Core/controller/stage/pixi');
+const compiled = Object.fromEntries(['stageWind', 'stageWindLive2D'].map((moduleName) => [
+  './' + moduleName,
+  ts.transpileModule(fs.readFileSync(path.join(sourceDir, moduleName + '.ts'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText,
+]));
+
+function fixture() {
+  const GameVar = {};
+  const stageStateManager = {
+    getCalculationStageState: () => ({ GameVar }),
+    setStageVar: ({ key, value }) => { GameVar[key] = value; },
+  };
+  const clock = { __exportCurrentSimulationMs: 0, performance: { now: () => 2000, timeOrigin: 1000 } };
+  const modules = new Map();
+  function load(name) {
+    if (name === '@/Core/Modules/stage/stageStateManager') return { stageStateManager };
+    if (!modules.has(name)) {
+      const exported = {};
+      modules.set(name, exported);
+      vm.runInNewContext(compiled[name], {
+        exports: exported, require: load, ...clock,
+        get __exportCurrentSimulationMs() { return clock.__exportCurrentSimulationMs; },
+      });
+    }
+    return modules.get(name);
+  }
+  const { StageWind, readWind, sampleWind, windTargetStrength, installWindPhysicsLabels } = load('./stageWind');
+  const state = () => JSON.parse(GameVar.__BFX_setWind);
+  const figureObjects = [];
+  const layer = new PIXI.Container();
+  const makeStage = () => new StageWind({ figureObjects, requestLightingRender() {} }, layer);
+  return { figureObjects, layer, makeStage, clock, state, readWind, sampleWind, windTargetStrength, installWindPhysicsLabels };
+}
+
+test('wind interpolates outgoing target groups and continues the interruption from its authored export time', () => {
+  const { makeStage, clock, state, readWind, sampleWind, windTargetStrength } = fixture();
+  const stage = makeStage();
+  const input = readWind({ direction: '-1', period: .01, fade: 999999, lift: 2000, strength: 'bad', target: '  A，B  ' });
+  assert.deepEqual({ ...input }, {
+    enabled: true, strength: 38, direction: -1, gust: 40, period: .5,
+    hair: 100, lift: 1000, cloth: 75, accessory: 65, flat: 22, target: 'A，B', fade: 50000,
+  });
+  assert.throws(() => readWind('[]'), /JSON/);
+  stage.setWind({ strength: 80, direction: -1, target: 'A，B', fade: 0 }, false);
+  clock.__exportCurrentSimulationMs = 2500;
+  stage.setWind({ strength: 60, direction: 1, target: 'B,C', fade: 1000, __at: 1100 }, true);
+  assert.equal(state().start, 1100);
+  const quarter = sampleWind(state(), 1350);
+  assert.equal(quarter.direction, -.6875);
+  assert.equal(windTargetStrength(quarter, 'A'), 67.5);
+  assert.equal(windTargetStrength(quarter, 'B'), 76.875);
+  assert.equal(windTargetStrength(quarter, 'C'), 9.375);
+  assert.equal(windTargetStrength(quarter, 'Z'), 0);
+
+  stage.setWind({ strength: 100, target: 'D', fade: 400, __at: 1350 }, false);
+  assert.equal(state().phase, quarter.phase);
+  const midpoint = sampleWind(state(), 1550);
+  assert.equal(windTargetStrength(midpoint, 'A'), 33.75);
+  assert.equal(windTargetStrength(midpoint, 'B'), 38.4375);
+  assert.equal(windTargetStrength(midpoint, 'D'), 50);
+  stage.setWind({ enabled: false, target: 'Z', direction: -1, fade: 300, __at: 1550 }, false);
+  assert.equal(state().to.target, 'D');
+  assert.equal(state().to.direction, 1);
+  assert.equal(state().to.strength, 0);
+  assert.equal(stage.hasAnimation(1849), true);
+  assert.equal(stage.hasAnimation(1850), false);
+});
+
+test('flat wind pivots eligible images and GIFs at their foot while a draft takes effect', () => {
+  const { figureObjects, layer, makeStage, clock } = fixture();
+  function figure(key, sourceType, sourceExt) {
+    const texture = new PIXI.Texture(new PIXI.BaseTexture(null, { width: 200, height: 300 }));
+    const sprite = new PIXI.Sprite(texture);
+    sprite.pivot.set(5, 13);
+    sprite.scale.set(.8, 1.2);
+    sprite.skew.set(.21, -.14);
+    sprite.rotation = .4;
+    sprite.position.set(93, 49);
+    const pixiContainer = new PIXI.Container();
+    pixiContainer.addChild(sprite);
+    layer.addChild(pixiContainer);
+    figureObjects.push({ key, sourceType, sourceExt, pixiContainer });
+    return sprite;
+  }
+  const image = figure('A', 'img', 'png');
+  const gif = figure('B', 'gif', 'gif');
+  const gltf = figure('A', 'gltf', 'json');
+  const video = figure('A', 'video', 'webm');
+  const spine = figure('A', 'spine', 'atlas');
+  const other = figure('C', 'img', 'png');
+  const sprites = [image, gif, gltf, video, spine, other];
+  const foot = new PIXI.Point(0, 300);
+  const old = sprites.map((sprite) => sprite.toGlobal(foot));
+  const stage = makeStage();
+  stage.set('dialog', { target: 'A，B', direction: -1, strength: 60, flat: 54 });
+  clock.__exportCurrentSimulationMs = 345;
+  stage.refresh();
+  for (const [index, sprite] of sprites.entries()) {
+    const point = sprite.toGlobal(foot);
+    assert.ok(Math.abs(point.x - old[index].x) < 1e-10);
+    assert.ok(Math.abs(point.y - old[index].y) < 1e-10);
+    if (index < 2) assert.ok(sprite.skew.x < .21);
+    else assert.equal(sprite.skew.x, .21);
+  }
+  assert.equal(stage.clear('unrelated'), false);
+  assert.equal(stage.clear('dialog'), true);
+  stage.refresh();
+  for (const sprite of sprites) {
+    assert.ok(Math.abs(sprite.skew.x - .21) < 1e-10);
+    assert.ok(Math.abs(sprite.x - 93) < 1e-10);
+    assert.ok(Math.abs(sprite.y - 49) < 1e-10);
+  }
+});
+
+function makeLive2D(old, render) {
+  const model = new EventEmitter();
+  const canvasDirection = old ? 1 : -1;
+  // Physics labels identify these rig channels. Their IDs carry no type information.
+  const ids = ['OpaqueFringe', 'Opaque1', 'Opaque2', 'Opaque3'];
+  const geometry = [
+    [0, 0, 4, 20, 10, 25],
+    [-28, 0, 18, 40, -20, 80, 30, 65, 35, 120, 20, 105],
+    [-25, 40, 20, 60, -30, 80, 25, 85, 35, 125, 23, 100],
+    [5, 30, 15, 40, 11, 55],
+  ].map((points) => points.map((value, i) => i % 2 ? value * canvasDirection : value));
+  const vertices = geometry.map((points) => new Float32Array(points));
+  const values = [.2, .9, .3, .4];
+  const indices = (index) => index === 1 || index === 2
+    ? new Uint16Array([0, 1, 2, 3, 4, 5]) : new Uint16Array([0, 1, 2]);
+  function update() {
+    for (const [mesh, points] of geometry.entries()) {
+      for (let i = 0; i < points.length; i += 2) {
+        vertices[mesh][i] = points[i] + values[mesh] * i * 2;
+        vertices[mesh][i + 1] = points[i + 1] + values[mesh] * i * .25 * canvasDirection;
+      }
+    }
+  }
+  const common = { getCanvasHeight: () => 130 };
+  if (old) {
+    model.drawDataCount = vertices.length;
+    model.coreModel = {
+      ...common, getTransformedPoints: (i) => vertices[i], getIndexArray: indices,
+      getParamFloat: (i) => values[i], setParamFloat: (i, value) => { values[i] = value; },
+      getModelContext: () => ({
+        _$pb: ids, _$qo: ids.length, update, getParamMin: () => -1, getParamMax: () => 1,
+        getDrawData: () => ({ getTargetBaseDataID: () => 'not-torso' }),
+      }),
+      draw: () => render(vertices),
+    };
+  } else {
+    model.pixelsPerUnit = 2;
+    model.coreModel = {
+      ...common, getDrawableVertices: (i) => vertices[i], getDrawableVertexIndices: indices,
+      update, getParameterCount: () => values.length, getDrawableCount: () => vertices.length,
+      getParameterValueByIndex: (i) => values[i], setParameterValueByIndex: (i, value) => { values[i] = value; },
+      getParameterDefaultValue: () => 0, getParameterMinimumValue: () => -1, getParameterMaximumValue: () => 1,
+      getModel: () => ({ parameters: { ids }, drawables: { parentPartIndices: new Int16Array(4) } }),
+    };
+    model.renderer = { drawModel: () => render(vertices) };
+  }
+  model.settings = { physics: 'model.physics.json' };
+  const names = ['前髪', '後髪', 'スカート', 'リボン'];
+  const physics = old ? {
+    physics_hair: ids.map((id, i) => ({ label: names[i], targets: [{ id }] })),
+  } : {
+    Meta: { PhysicsDictionary: names.map((Name, i) => ({ Id: String(i), Name })) },
+    PhysicsSettings: ids.map((Id, i) => ({ Id: String(i), Output: [{ Destination: { Id } }] })),
+  };
+  const draw = () => old ? model.coreModel.draw() : model.renderer.drawModel();
+  function sdkUpdate() {
+    const saved = values.slice();
+    model.emit('beforeModelUpdate');
+    update();
+    values.splice(0, values.length, ...saved);
+  }
+  return { model, physics, vertices, values, draw, sdkUpdate };
+}
+
+for (const old of [true, false]) {
+  test(`Cubism ${old ? 2 : 4} applies wind after physics and restores draw-time vertices and bounds`, async () => {
+    const { layer, figureObjects, makeStage, installWindPhysicsLabels } = fixture();
+    let drawn;
+    let failDraw = false;
+    const rig = makeLive2D(old, (vertices) => {
+      drawn = vertices.map((mesh) => mesh.slice());
+      if (failDraw) throw new Error('draw interrupted');
+    });
+    const loader = { middlewares: [] };
+    installWindPhysicsLabels(loader);
+    await loader.middlewares[0]({
+      type: 'json', settings: rig.model.settings, target: rig.model, url: rig.model.settings.physics,
+      result: rig.physics,
+    }, async () => {});
+    const sprite = new PIXI.Container();
+    const base = { x0: 1, x1: 2, y0: 3, y1: 4 };
+    Object.assign(sprite, { internalModel: rig.model, overrideBounds: base });
+    const container = layer.addChild(new PIXI.Container());
+    container.addChild(sprite);
+    figureObjects.push({ key: 'Actor', sourceType: 'live2d', sourceExt: 'json', pixiContainer: container });
+    let duringDrawBounds;
+    layer.render = () => {
+      duringDrawBounds = sprite.overrideBounds;
+      rig.draw();
+    };
+    const stage = makeStage();
+    rig.sdkUpdate();
+    const neutral = rig.vertices.map((mesh) => mesh.slice());
+    const parameters = rig.values.slice();
+    stage.setWind({ target: 'Actor', strength: 330, hair: 220, cloth: 125, accessory: 155, lift: 150, fade: 0 }, false);
+    stage.refresh();
+    rig.sdkUpdate();
+    const afterUpdate = rig.vertices.map((mesh) => mesh.slice());
+    assert.notDeepEqual(afterUpdate[1], neutral[1]);
+    assert.deepEqual(afterUpdate[2], neutral[2]);
+    assert.deepEqual(rig.values, parameters);
+    layer.render();
+    assert.equal(drawn[1][0], neutral[1][0]);
+    assert.notDeepEqual(drawn[1], afterUpdate[1]);
+    assert.notDeepEqual(drawn[2], afterUpdate[2]);
+    assert.notDeepEqual(drawn[3], afterUpdate[3]);
+    assert.ok(duringDrawBounds.x1 > base.x1);
+    assert.ok(duringDrawBounds.y0 < base.y0);
+    assert.equal(sprite.overrideBounds, base);
+    assert.deepEqual(rig.vertices, afterUpdate);
+    failDraw = true;
+    assert.throws(() => layer.render(), /draw interrupted/);
+    assert.equal(sprite.overrideBounds, base);
+    assert.deepEqual(rig.vertices, afterUpdate);
+  });
+}

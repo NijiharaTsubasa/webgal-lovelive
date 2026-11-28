@@ -11,6 +11,8 @@ import { commandType, ISentence } from '@/Core/controller/scene/sceneInterface';
 import { isCameraOfflineExport, isOrdinaryCameraPlayback, prepareCameraStageForPreview } from '@/Core/controller/stage/pixi/cameraStage';
 import { prepareOrdinaryCameraAnimations } from '@/Core/controller/gamePlay/ordinaryCameraCut';
 import { setCameraFastPreviewTarget } from '@/Core/gameScripts/setCamera';
+import { setHandheldFastPreviewTarget } from '@/Core/gameScripts/setHandheld';
+import { setWindFastPreviewTarget } from '@/Core/gameScripts/setWind';
 import { setLightingFastPreviewTarget } from '@/Core/gameScripts/setLighting';
 import { lightingRuntime } from '@/Core/Modules/lighting/lightingRuntime';
 import { offlineExportHost } from '@/Core/util/offlineExportHost';
@@ -188,6 +190,8 @@ export async function runFastPreview(
               // sync-scene 的 sentenceId 是目标语句执行后的停止指针，目标编辑语句是 sentenceId - 1。
               const isFastPreviewTarget = !options.stopBeforeTarget && sceneName === currentSceneName && sentenceId === targetSentenceId - 1;
               setCameraFastPreviewTarget(isFastPreviewTarget);
+              setHandheldFastPreviewTarget(isFastPreviewTarget);
+              setWindFastPreviewTarget(isFastPreviewTarget);
               setLightingFastPreviewTarget(isFastPreviewTarget);
               runBeforeTargetScriptExecute(sceneName, sentenceId);
             },
@@ -195,6 +199,8 @@ export async function runFastPreview(
         });
       } finally {
         setCameraFastPreviewTarget(false);
+        setHandheldFastPreviewTarget(false);
+        setWindFastPreviewTarget(false);
         setLightingFastPreviewTarget(false);
       }
       forwardCount++;

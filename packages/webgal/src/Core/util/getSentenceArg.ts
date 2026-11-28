@@ -25,6 +25,11 @@ export function getStringArgByKey(sentence: ISentence, argKey: string): string |
   return toSafeString(argValue);
 }
 
+export function isFigureVisualOnly(sentence: ISentence): boolean {
+  return !sentence.content && !getBooleanArgByKey(sentence, 'clear')
+    && ['walk', 'hairColor', 'irisColor'].some((key) => getStringArgByKey(sentence, key) !== null);
+}
+
 /**
  * 从参数中获取立绘的预设位置，没有指定位置时返回空字符串
  */

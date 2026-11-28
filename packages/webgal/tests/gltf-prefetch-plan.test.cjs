@@ -82,6 +82,20 @@ test('only final identities in a next batch allocate; an unchanged final identit
   assert.equal(plan([figure('b',{next:true}),figure('a',{next:true}),say()],state).requests.length,0);
 });
 
+test('fileless walk keeps the projected figure and its motion until explicit clear', () => {
+  const state = empty();
+  state.freeFigure = [{ key: 'anon', name: 'game/a/config.json', basePosition: 'left' }];
+  state.live2dMotion = [{ target: 'anon', motion: 'pose' }];
+  const walk = figure('', { id: 'anon', walk: '25,2,-3,7,4', next: true });
+  const stop = figure('', { id: 'anon', walk: 'off', next: true });
+  const projected = plan([walk, stop, say()], state);
+  assert.equal(projected.requests.length, 0);
+  assert.equal(projected.projectedFigures.get('anon').url, 'game/a/config.json');
+  assert.equal(projected.projectedFigures.get('anon').motion, 'pose');
+  const cleared = plan([walk, figure('', { id: 'anon', walk: 'off', clear: true, next: true }), say()], state);
+  assert.equal(cleared.projectedFigures.get('anon').url, '');
+});
+
 test('same identity preserves absent commands and bounds; explicit bounds and free-figure positions create identities', () => {
   const state=empty();state.figName='game/a/config.json';
   state.live2dMotion=[{target:'fig-center',motion:'keep',overrideBounds:[1,2,3,4]}];

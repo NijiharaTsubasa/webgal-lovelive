@@ -6,7 +6,7 @@ import {
   type IFigurePosition,
   type IStageState,
 } from '@/Core/Modules/stage/stageInterface';
-import { getBooleanArgByKey, getFigurePositionFromArgs, getStringArgByKey } from '@/Core/util/getSentenceArg';
+import { getBooleanArgByKey, getFigurePositionFromArgs, getStringArgByKey, isFigureVisualOnly } from '@/Core/util/getSentenceArg';
 import type { FocusParam } from '@/Core/live2DCore';
 
 export interface ProjectedGltfFigure {
@@ -43,6 +43,7 @@ export function projectGltfFigure(
   sentence: ISentence,
   line: number,
 ): boolean {
+  if (isFigureVisualOnly(sentence)) return true;
   const url = getBooleanArgByKey(sentence, 'clear') || sentence.content === 'none' ? '' : sentence.content;
   const id = getStringArgByKey(sentence, 'id') ?? '';
   const position = getFigurePositionFromArgs(sentence) || 'center';

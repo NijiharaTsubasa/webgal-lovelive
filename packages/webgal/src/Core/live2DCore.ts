@@ -1,3 +1,12 @@
+import { installLive2DRetarget } from './live2dRetarget';
+import { installWindPhysicsLabels } from './controller/stage/pixi/stageWind';
+import { prepareLive2dPaletteModel } from './controller/stage/pixi/stageLive2dPalette';
+
+declare global {
+  var __bfxFigureSway: boolean | undefined;
+}
+
+
 /** 眨眼参数，毫秒 */
 export interface BlinkParam {
   blinkInterval: number; // 眨眼间隔
@@ -68,10 +77,10 @@ export class Live2DCore {
           console.warn('live2d plugin load failed');
           return;
         }
-        const { Cubism2InternalModel, Live2DFactory, Live2DModel, SoundManager, config } = await import(
-          'pixi-live2d-display-webgal'
-        );
-        Live2DFactory.live2DModelMiddlewares.push(async ({ internalModel }, next) => {
+        const { Cubism2InternalModel, Cubism4InternalModel, Live2DFactory, Live2DLoader, Live2DModel, SoundManager, config } =
+          await import('pixi-live2d-display-webgal');
+        installWindPhysicsLabels(Live2DLoader);
+        Live2DFactory.live2DModelMiddlewares.push(async ({ internalModel, live2dModel }, next) => {
           if (internalModel instanceof Cubism2InternalModel) {
             const { coreModel } = internalModel;
             const modelContext = coreModel.getModelContext() as ReturnType<typeof coreModel.getModelContext> & {
@@ -81,12 +90,46 @@ export class Live2DCore {
             const draw = coreModel.draw.bind(coreModel);
             // The lighting pass advances the pose before binding its render target.
             // Prepare clipping on each draw, when Pixi has bound the target for that pass.
+            const breathe = internalModel.updateNaturalMovements.bind(internalModel);
+            internalModel.updateNaturalMovements = (dt, now) => {
+              if (globalThis.__bfxFigureSway) {
+                const phase = now / 1000 * 2 * Math.PI;
+                coreModel.addToParamFloat(internalModel.angleXParamIndex, 15 * Math.sin(phase / 6.5345) * .5);
+                coreModel.addToParamFloat(internalModel.angleYParamIndex, 8 * Math.sin(phase / 3.5345) * .5);
+                coreModel.addToParamFloat(internalModel.angleZParamIndex, 10 * Math.sin(phase / 5.5345) * .5);
+                coreModel.addToParamFloat(internalModel.bodyAngleXParamIndex, 4 * Math.sin(phase / 15.5345) * .5);
+              }
+              breathe(dt, now);
+            };
             coreModel.update = () => modelContext.update();
             coreModel.draw = () => {
               modelContext.preDraw(coreModel.drawParamWebGL);
               draw();
             };
+          } else if (internalModel instanceof Cubism4InternalModel) {
+            installLive2DRetarget(internalModel);
+            const { breath, coreModel } = internalModel;
+            const parameter = (parameterId: string, peak: number, cycle: number) =>
+              ({ parameterId, offset: 0, peak, cycle, weight: .5 });
+            const breathing = [parameter(internalModel.idParamBreath, .5, 3.2345)];
+            const sway = [
+              parameter(internalModel.idParamAngleX, 15, 6.5345),
+              parameter(internalModel.idParamAngleY, 8, 3.5345),
+              parameter(internalModel.idParamAngleZ, 10, 5.5345),
+              parameter(internalModel.idParamBodyAngleX, 4, 15.5345),
+              ...breathing,
+            ];
+            let swayEnabled: boolean | undefined;
+            internalModel.updateNaturalMovements = (dt) => {
+              const enabled = globalThis.__bfxFigureSway === true;
+              if (swayEnabled !== enabled) {
+                swayEnabled = enabled;
+                breath.setParameters(enabled ? sway : breathing);
+              }
+              breath.updateParameters(coreModel, dt / 1000);
+            };
           }
+          if (internalModel) await prepareLive2dPaletteModel(live2dModel, internalModel);
           await next();
         });
         this.Live2DModel = Live2DModel;

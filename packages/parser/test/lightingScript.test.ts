@@ -26,3 +26,24 @@ test('lighting accepts multiline groups, preserves trailing arguments and keeps 
   expect(sentenceList.at(-1)?.content).toBe('后一句');
   expect(sentenceList).toHaveLength(source.split('\n').length);
 });
+
+test('handheld JSON and fileless walk keep the original Beifeng syntax', () => {
+  const parser = new SceneParser(() => {}, (name) => name, ADD_NEXT_ARG_LIST, SCRIPT_CONFIG);
+  const config = { enabled: true, strength: 45, fade: 300 };
+  const source = [
+    `setHandheld:${JSON.stringify(config, null, 2)} -next; 镜头`,
+    'changeFigure: -id=anon -walk=25,2,-3,7,4 -next;',
+    'changeFigure: -id=anon -walk=off;',
+  ].join('\n');
+  const { sentenceList } = parser.parse(source, 'motion', 'motion.txt');
+  const handheld = sentenceList[0];
+  expect(handheld.command).toBe(commandType.setHandheld);
+  expect(JSON.parse(handheld.content)).toEqual(config);
+  expect(handheld.inlineComment).toBe('镜头');
+  expect(handheld.args).toEqual([{ key: 'next', value: true }]);
+  const walk = sentenceList[handheld.endLine + 1];
+  expect(walk.command).toBe(commandType.changeFigure);
+  expect(walk.content).toBe('');
+  expect(walk.args).toContainEqual({ key: 'walk', value: '25,2,-3,7,4' });
+  expect(sentenceList.at(-1)?.args).toContainEqual({ key: 'walk', value: 'off' });
+});

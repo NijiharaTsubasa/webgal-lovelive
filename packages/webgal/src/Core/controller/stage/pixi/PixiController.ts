@@ -30,6 +30,7 @@ import { webgalStore } from '@/store/store';
 import { hasCameraComposition, reconcileCameraAnchor } from './cameraStage';
 import { mountImageInCameraCut, takeCameraCutModel } from '@/Core/controller/gamePlay/ordinaryCameraCut';
 import { getAnimateDuration } from '@/Core/Modules/animationFunctions';
+import { StageMotion } from './stageMotion';
 
 export interface IAnimationObject {
   setStartState: Function;
@@ -112,6 +113,7 @@ export default class PixiStage {
    */
   public currentApp: PIXI.Application | null = null;
   public readonly mainStageContainer: WebGALPixiContainer;
+  public readonly stageMotion: StageMotion;
   public readonly foregroundEffectsContainer: PIXI.Container;
   public readonly backgroundEffectsContainer: PIXI.Container;
   public readonly figureContainer: PIXI.Container;
@@ -142,7 +144,7 @@ export default class PixiStage {
   private isRenderPending = false;
   // 更新 ticker 状态的防抖标记
   private isTickerUpdatePending = false;
-  private lightingAnimating = false;
+  private stageEffectsAnimating = false;
   private lightingPresentationActive = true;
   private referenceBoxWaiters = new Map<string, Set<() => void>>();
 
@@ -188,7 +190,6 @@ export default class PixiStage {
     this.mainStageContainer.setBaseX(this.stageWidth / 2);
     this.mainStageContainer.setBaseY(this.stageHeight / 2);
     this.mainStageContainer.pivot.set(this.stageWidth / 2, this.stageHeight / 2);
-    app.stage.addChild(this.mainStageContainer);
 
     this.mainStageObject = {
       uuid: uuid(),
@@ -216,7 +217,8 @@ export default class PixiStage {
       this.backgroundContainer,
     );
     this.currentApp = app;
-    if (!offlineExportHost) app.ticker.add(this.updateLightingFrame, this, PIXI.UPDATE_PRIORITY.LOW + 1);
+    this.stageMotion = new StageMotion(this, app);
+    if (!offlineExportHost) app.ticker.add(this.updateStageEffects, this, PIXI.UPDATE_PRIORITY.LOW + 1);
     let showTitle = webgalStore.getState().GUI.showTitle;
     webgalStore.subscribe(() => {
       const nextShowTitle = webgalStore.getState().GUI.showTitle;
@@ -242,7 +244,7 @@ export default class PixiStage {
       this.isRenderPending = false;
       if (webgalStore.getState().GUI.showTitle || !this.lightingPresentationActive) return;
       if (!this.currentApp?.ticker.started) {
-        this.updateLightingFrame();
+        this.updateStageEffects();
         this.currentApp?.render();
       }
     });
@@ -258,12 +260,13 @@ export default class PixiStage {
     this.requestLightingRender();
   }
 
-  private updateLightingFrame() {
+  private updateStageEffects() {
     if (offlineExportHost) return;
+    this.stageMotion.refresh();
     lightingRuntime?.refresh();
-    const animating = lightingRuntime?.needsAnimation() ?? false;
-    if (this.lightingAnimating === animating) return;
-    this.lightingAnimating = animating;
+    const animating = this.stageMotion.hasAnimation() || (lightingRuntime?.needsAnimation() ?? false);
+    if (this.stageEffectsAnimating === animating) return;
+    this.stageEffectsAnimating = animating;
     this.updateTickerStatus();
   }
 
@@ -2021,8 +2024,9 @@ export default class PixiStage {
           obj.sourceType === 'gif',
       );
 
-      this.lightingAnimating = !offlineExportHost && (lightingRuntime?.needsAnimation() ?? false);
-      const shouldRun = hasActiveAnimations || hasDynamicObjects || this.lightingAnimating;
+      this.stageEffectsAnimating = !offlineExportHost
+        && (this.stageMotion.hasAnimation() || (lightingRuntime?.needsAnimation() ?? false));
+      const shouldRun = hasActiveAnimations || hasDynamicObjects || this.stageEffectsAnimating;
 
       if (shouldRun) {
         if (!app.ticker.started) {
@@ -2032,7 +2036,7 @@ export default class PixiStage {
       } else {
         if (app.ticker.started) {
           app.ticker.stop();
-          this.updateLightingFrame();
+          this.updateStageEffects();
           this.currentApp?.render();
           logger.debug('Ticker: STOPPED');
         } else {

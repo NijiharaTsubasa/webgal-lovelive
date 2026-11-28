@@ -1,5 +1,5 @@
 import { ISentence } from '@/Core/controller/scene/sceneInterface';
-import { IPerform } from '@/Core/Modules/perform/performInterface';
+import { createNonePerform, IPerform } from '@/Core/Modules/perform/performInterface';
 import cloneDeep from 'lodash/cloneDeep';
 import isEqual from 'lodash/isEqual';
 import {
@@ -7,6 +7,7 @@ import {
   getFigurePositionFromArgs,
   getNumberArgByKey,
   getStringArgByKey,
+  isFigureVisualOnly,
 } from '@/Core/util/getSentenceArg';
 import { figureStateKeyByPosition, IFreeFigure, normalizeFigureBounds } from '@/Core/Modules/stage/stageInterface';
 import { AnimationFrame, IUserAnimation } from '@/Core/Modules/animations';
@@ -43,6 +44,25 @@ export function changeFigure(sentence: ISentence): IPerform {
   let key = getStringArgByKey(sentence, 'id') ?? '';
   const isFreeFigure = key ? true : false;
   const id = key ? key : `fig-${pos}`;
+  const walk = getStringArgByKey(sentence, 'walk');
+  const hairColor = getStringArgByKey(sentence, 'hairColor');
+  const irisColor = getStringArgByKey(sentence, 'irisColor');
+  const scene = WebGAL.sceneManager?.sceneData.currentScene;
+  if (scene && (walk !== null || hairColor !== null || irisColor !== null || !content)) {
+    const state = stageStateManager.getCalculationStageState();
+    const exists = Boolean(key ? state.freeFigure.find((figure) => figure.key === key && figure.name)
+      : state[figureStateKeyByPosition[pos]]);
+    const onlyVisual = isFigureVisualOnly(sentence);
+    const stageMotion = WebGAL.gameplay.pixiStage?.stageMotion;
+    stageMotion?.applyWalk(
+      scene, id, sentence.startLine, walk, Boolean(content), exists, onlyVisual, getNumberArgByKey(sentence, 'walkAt'),
+    );
+    stageMotion?.applyColors(
+      scene, id, sentence.startLine, { hairColor, irisColor }, Boolean(content), exists, onlyVisual,
+      getNumberArgByKey(sentence, 'colorDuration') ?? 0, getNumberArgByKey(sentence, 'colorAt'),
+    );
+    if (onlyVisual) return createNonePerform();
+  }
 
   // live2d 或 spine 相关
   let motion = getStringArgByKey(sentence, 'motion') ?? '';

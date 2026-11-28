@@ -1594,8 +1594,9 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
     const container=figure?.pixiContainer;if(!container)return null;
     let out={a:1,b:0,c:0,d:1,tx:0,ty:0},node=container;
     while(node && node!==main){
-      node.transform?.updateLocalTransform?.();const m=node.localTransform||node.transform?.localTransform;
-      if(!m)break;
+      node.transform?.updateLocalTransform?.();const local=node.localTransform||node.transform?.localTransform;
+      if(!local)break;
+      const m=resources?.stage.stageMotion?.walkLocalMatrix(node,local)??local;
       out={a:m.a*out.a+m.c*out.b,b:m.b*out.a+m.d*out.b,c:m.a*out.c+m.c*out.d,d:m.b*out.c+m.d*out.d,tx:m.a*out.tx+m.c*out.ty+m.tx,ty:m.b*out.tx+m.d*out.ty+m.ty};
       node=node.parent;
     }
@@ -1801,7 +1802,7 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
     const unoccluded=diagnosticView!=='occlusion' && currentConfig.lights.every(l=>!l.enabled || l.rays<=0.0001 || l.intensity<=0 || rayWeight(currentConfig,l)<=0 || l.rayMode==='legacy' && Math.abs(l.z)*(1-2*(l._backlight??(l.backlight || l.z<0?1:0)))>=0);
     const stamp=figures=>JSON.stringify([container.transform?._localID,container.alpha,...figures.map(o=>{
       const t=o.pixiContainer;
-      return [o.key,t.transform?._localID,t.alpha,t.visible,t.alphaFilter?.alpha,...(t.children||[]).map(m=>[
+      return [o.key,t.transform?._localID,t.alpha,t.visible,t.alphaFilter?.alpha,r.stage.stageMotion?.walkSample(t),...(t.children||[]).map(m=>[
         m.transform?._localID,m.alpha,m.visible,m.elapsedTime,
         o.sourceType==='gltf'?m.texture?.baseTexture?.dirtyId:undefined,
       ])];

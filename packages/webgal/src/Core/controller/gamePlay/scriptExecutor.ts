@@ -90,7 +90,12 @@ export const scriptExecutor = (depth = 0, options: ScriptExecutionOptions = {}) 
    * Variable interpolation
    */
   const variableInterpolation = () => {
-    if (currentScript.command !== commandType.setCamera && currentScript.command !== commandType.setLighting) {
+    if (
+      currentScript.command !== commandType.setCamera &&
+      currentScript.command !== commandType.setHandheld &&
+      currentScript.command !== commandType.setWind &&
+      currentScript.command !== commandType.setLighting
+    ) {
       currentScript.content = interpolationOneItem(currentScript.content);
     }
 
@@ -102,7 +107,7 @@ export const scriptExecutor = (depth = 0, options: ScriptExecutionOptions = {}) 
   };
 
   variableInterpolation();
-  if (currentScript.content === WEBGAL_NONE) currentScript.content = '';
+  if (currentScript.content === WEBGAL_NONE && currentScript.command !== commandType.changeFigure) currentScript.content = '';
 
   // 判断这个脚本要不要执行
   let runThis = true;

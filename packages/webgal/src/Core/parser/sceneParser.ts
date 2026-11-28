@@ -20,6 +20,8 @@ import { playEffect } from '@/Core/gameScripts/playEffect';
 import { playVideo } from '@/Core/gameScripts/playVideo';
 import { setAnimation } from '@/Core/gameScripts/setAnimation';
 import { setCamera } from '@/Core/gameScripts/setCamera';
+import { setHandheld } from '@/Core/gameScripts/setHandheld';
+import { setWind } from '@/Core/gameScripts/setWind';
 import { setLighting } from '@/Core/gameScripts/setLighting';
 import { setComplexAnimation } from '@/Core/gameScripts/setComplexAnimation';
 import { setFilter } from '@/Core/gameScripts/setFilter';
@@ -73,6 +75,8 @@ export const SCRIPT_TAG_MAP = defineScripts({
   __commment: ScriptConfig(commandType.comment, comment, { next: true }),
   setTransform: ScriptConfig(commandType.setTransform, setTransform),
   setCamera: ScriptConfig(commandType.setCamera, setCamera),
+  setHandheld: ScriptConfig(commandType.setHandheld, setHandheld),
+  setWind: ScriptConfig(commandType.setWind, setWind),
   setLighting: ScriptConfig(commandType.setLighting, setLighting),
   setTransition: ScriptConfig(commandType.setTransition, setTransition, { next: true }),
   getUserInput: ScriptConfig(commandType.getUserInput, getUserInput),

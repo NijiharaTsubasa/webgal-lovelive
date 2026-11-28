@@ -28,7 +28,9 @@ offlineExportHost?.register({
     await prepareStageCharacters(stageStateManager.getCalculationStageState(), new AbortController().signal);
   },
   renderFigures() {
-    WebGAL.gameplay.pixiStage?.renderGltfPoses();
+    const stage = WebGAL.gameplay.pixiStage;
+    stage?.renderGltfPoses();
+    stage?.stageMotion.refresh();
     lightingRuntime?.refresh(true);
   },
 });

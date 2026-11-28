@@ -1,3 +1,4 @@
+import type { Live2dColor } from '@/Core/controller/stage/pixi/stageLive2dPalette';
 import { ISentence } from '@/Core/controller/scene/sceneInterface';
 import { BlinkParam, FocusParam } from '@/Core/live2DCore';
 import type { Transform } from '@/types/editorPreviewProtocol';
@@ -206,6 +207,20 @@ export interface ILive2DFocus {
 export interface IFigureMetadata {
   zIndex?: number;
   blendMode?: string;
+  bfxWalk?: FigureWalk | null;
+  hairColor?: Live2dColor;
+  irisColor?: Live2dColor;
+}
+
+export interface FigureWalk {
+  amp: number;
+  rate: number;
+  x: number;
+  y: number;
+  side?: number;
+  start: number;
+  session: number;
+  phase: number;
 }
 
 type figureMetaData = Record<string, IFigureMetadata>;

@@ -30,6 +30,7 @@ export const infoFetcher = (url: string): Promise<IGameVar> => {
     // 存储 config.txt 中的配置，用于清除所有数据时还原配置
     const gameConfigInit: IGameVar = {};
     // 按照游戏的配置开始设置对应的状态
+    globalThis.__bfxFigureSway = false;
     gameConfig.forEach((e) => {
       const { command, args } = e;
       if (args.length > 0) {
@@ -59,6 +60,9 @@ export const infoFetcher = (url: string): Promise<IGameVar> => {
 
           if (command === 'Enable_Appreciation') {
             dispatch(setEnableAppreciationMode(res));
+          }
+          if (command === 'Figure_Sway') {
+            globalThis.__bfxFigureSway = res === true;
           }
           if (command === 'Legacy_Expression_Blend_Mode') {
             Live2D.legacyExpressionBlendMode = res === true;
