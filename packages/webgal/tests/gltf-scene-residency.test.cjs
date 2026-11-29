@@ -37,7 +37,17 @@ function fixture(offlineExport = false) {
   class Actor {
     constructor(options) { this.surface = options.surface; this.sourceUrl = options.modelUrl; this.surface.actors.add(this); this.disposed = false; actors.push(this); }
     dispose() { this.disposed = true; this.surface.actors.delete(this); this.surface.deactivate(this); }
-    static async create(options) { const actor = new Actor(options); await onCreate?.(); return actor; }
+    static async create(options) {
+      const actor = new Actor(options);
+      try {
+        await onCreate?.();
+        if (actor.disposed) throw new Error('Character loading was cancelled');
+        return actor;
+      } catch (error) {
+        actor.dispose();
+        throw error;
+      }
+    }
   }
   class Runtime {
     constructor(actor, initial, release) { this.actor = actor; this.motion = initial.motion; this.expression = initial.expression; this.release = release; this.isActive = true; this.disposed = false; }
@@ -98,6 +108,65 @@ function fixture(offlineExport = false) {
   };
 }
 const a = '/a/config.json', b = '/b/config.json';
+
+test('an exiting actor leaves the shared canvas available until the new actor finishes loading', async () => {
+  const f = fixture(true);
+  await f.hooks.prepareStage(f.state([['old', a]]), f.signal());
+  const outgoing = f.take('old', a);
+  const surface = outgoing.actor.surface;
+
+  let finishCreate;
+  const creating = new Promise(resolve => {
+    f.onCreate(() => new Promise(finish => { finishCreate = finish; resolve(); }));
+  });
+  const replacement = f.hooks.prepareStage(f.state([['new', b]]), f.signal());
+  await creating;
+  assert.equal(f.actors[1].surface, surface);
+  outgoing.dispose();
+  f.displayed.delete('old');
+  finishCreate();
+
+  await replacement;
+  assert.equal(outgoing.actor.disposed, true);
+  const incoming = f.take('new', b);
+  assert.equal(incoming.isReady, true);
+  assert.equal(surface.disposed, false);
+  incoming.dispose();
+  assert.equal(surface.disposed, true, 'the last exit reclaims the shared canvas');
+});
+
+test('an unfinished replacement releases its shared canvas after failure, abort or scene release', async () => {
+  for (const reason of ['load failure', 'abort', 'scene release']) {
+    const f = fixture(true), controller = new AbortController();
+    await f.hooks.prepareStage(f.state([['old', a]]), f.signal());
+    const outgoing = f.take('old', a);
+    const surface = outgoing.actor.surface;
+    let finishCreate, rejectCreate;
+    const creating = new Promise(resolve => {
+      f.onCreate(() => new Promise((finish, reject) => {
+        finishCreate = finish;
+        rejectCreate = reject;
+        resolve();
+      }));
+    });
+    const replacement = f.hooks.prepareStage(f.state([['new', b]]), controller.signal);
+    await creating;
+    assert.equal(f.actors[1].surface, surface);
+    outgoing.dispose();
+    f.displayed.delete('old');
+    if (reason === 'scene release') f.hooks.releaseScene();
+    if (reason === 'abort') controller.abort();
+    assert.equal(surface.disposed, false, reason);
+    if (reason === 'load failure') rejectCreate(new Error(reason));
+    else finishCreate();
+    await assert.rejects(replacement, reason === 'load failure' ? /load failure/ : { name: 'AbortError' });
+    assert.equal(surface.disposed, true, reason);
+    assert.ok(f.actors.every(actor => actor.disposed), reason);
+    f.onCreate(undefined);
+    await f.hooks.prepareStage(f.state([['new', b]]), f.signal());
+    assert.equal(f.take('new', b).isReady, true, reason);
+  }
+});
 
 test('scene entry anchors shared future groups to actors retained in the first committed stage', async () => {
   const f=fixture(),c='/c/config.json',d='/d/config.json';

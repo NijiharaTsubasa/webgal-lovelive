@@ -15,6 +15,7 @@ interface Resident { identity: string; runtime: GltfCharacterRuntime; actor: imp
 interface Residency { surfaces: Surface[]; residents: Resident[]; active: Set<Resident>; retired: boolean; mode: string; sceneUrl?: string; slotSchedule?: Map<number, Map<string, number | undefined>> }
 let current: Residency | undefined;
 const prepared = new Map<string, Resident>();
+const loadingSurfaces = new WeakSet<Surface>();
 interface PreparationTask { run: () => Promise<unknown>; resolve: (value: any) => void; reject: (error: unknown) => void }
 const foregroundTasks: PreparationTask[] = [], backgroundTasks: PreparationTask[] = [];
 let preparing = false;
@@ -51,12 +52,21 @@ const serialize = <T>(operation: () => Promise<T>, background = false): Promise<
     drainPreparation();
   });
 };
-const assertCurrent = (signal: AbortSignal) => { if (signal.aborted) throw new DOMException('Cancelled', 'AbortError'); };
+const assertCurrent = (signal: AbortSignal, owner?: Residency) => {
+  if (signal.aborted || owner?.retired) throw new DOMException('Cancelled', 'AbortError');
+};
+
+function releaseUnusedSurface(owner: Residency, slot: number) {
+  const surface = owner.surfaces[slot];
+  if (!surface || loadingSurfaces.has(surface) || owner.residents.some(record => record.slot === slot)) return;
+  surface.dispose();
+  delete owner.surfaces[slot];
+}
 
 function destroy(residency: Residency) {
   if (residency.active.size) return;
-  for (const surface of residency.surfaces) surface?.dispose();
   residency.residents.length = 0;
+  residency.surfaces.forEach((_, slot) => releaseUnusedSurface(residency, slot));
 }
 function retire(residency: Residency | undefined) {
   if (!residency) return;
@@ -68,9 +78,7 @@ function releaseResident(owner: Residency, record: Resident) {
   record.actor.dispose();
   owner.residents = owner.residents.filter(item => item !== record);
   if (prepared.get(record.identity) === record) prepared.delete(record.identity);
-  if (!owner.residents.some(item => item.slot === record.slot)) {
-    owner.surfaces[record.slot]?.dispose(); delete owner.surfaces[record.slot];
-  }
+  releaseUnusedSurface(owner, record.slot);
 }
 function pastLastUse(owner: Residency, record: Resident) {
   return !!owner.sceneUrl && owner.sceneUrl === WebGAL.sceneManager?.sceneData.currentScene.sceneUrl
@@ -109,22 +117,32 @@ function stageFigures(state: IStageState) {
 async function addResident(owner: Residency, slot: number, key: string, figure: ProjectedGltfFigure, signal: AbortSignal) {
   const { OffscreenCharacter, CharacterRenderSurface } = await import('webgal-lovelive-gltf-renderer');
   const options = await characterOptions(figure.url, WebGAL.stageWidth, WebGAL.stageHeight);
-  assertCurrent(signal);
+  assertCurrent(signal, owner);
   const surface = owner.surfaces[slot] ?? (owner.surfaces[slot] = new CharacterRenderSurface(options));
-  const actor = await OffscreenCharacter.create({ ...options, motion: figure.motion, expression: figure.expression,
-    focus: figure.focus, surface });
-  if (signal.aborted) { actor.dispose(); assertCurrent(signal); }
-  let record!: Resident;
-  const runtime = new GltfCharacterRuntime(actor, figure, () => {
-    owner.active.delete(record);
-    surface.deactivate(actor);
-    if (owner.retired || owner.mode === 'on-demand' || pastLastUse(owner, record)) releaseResident(owner, record);
-    if (owner.retired) destroy(owner);
-  });
-  runtime.suspend();
-  record = { identity: gltfFigureIdentity(key, figure), runtime, actor, slot, lastUse: Infinity };
-  owner.residents.push(record);
-  return record;
+  // Preparation is serialized, but an outgoing actor can release this slot while creation is awaiting I/O.
+  loadingSurfaces.add(surface);
+  try {
+    const actor = await OffscreenCharacter.create({ ...options, motion: figure.motion, expression: figure.expression,
+      focus: figure.focus, surface });
+    if (signal.aborted || owner.retired) {
+      actor.dispose();
+      assertCurrent(signal, owner);
+    }
+    let record!: Resident;
+    const runtime = new GltfCharacterRuntime(actor, figure, () => {
+      owner.active.delete(record);
+      surface.deactivate(actor);
+      if (owner.retired || owner.mode === 'on-demand' || pastLastUse(owner, record)) releaseResident(owner, record);
+      if (owner.retired) destroy(owner);
+    });
+    runtime.suspend();
+    record = { identity: gltfFigureIdentity(key, figure), runtime, actor, slot, lastUse: Infinity };
+    owner.residents.push(record);
+    return record;
+  } finally {
+    loadingSurfaces.delete(surface);
+    releaseUnusedSurface(owner, slot);
+  }
 }
 
 async function prepareScene(scene: IScene, state: IStageState, signal: AbortSignal, startLine = 0) {
@@ -294,9 +312,7 @@ async function prepareRestore(scene: IScene, state: IStageState, line: number, s
       else releaseResident(owner, record);
     }
     owner.surfaces.forEach((surface, slot) => {
-      if (surface && !originalSurfaces.has(surface) && !owner.residents.some(record => record.slot === slot)) {
-        surface.dispose(); delete owner.surfaces[slot];
-      }
+      if (!originalSurfaces.has(surface)) releaseUnusedSurface(owner, slot);
     });
     for (const active of displayedBeforeRestore) if (owner.active.has(active)) {
       owner.surfaces[active.slot].activate(active.actor); active.runtime.activate(); active.runtime.update(0);
@@ -400,9 +416,7 @@ async function prepareStage(state: IStageState, signal: AbortSignal, slots?: Map
         record.actor.dispose(); owner.residents = owner.residents.filter(item => item !== record);
       }
       owner.surfaces.forEach((surface, slot) => {
-        if (!originalSurfaces.has(surface) && !owner.residents.some(item => item.slot === slot)) {
-          surface?.dispose(); delete owner.surfaces[slot];
-        }
+        if (!originalSurfaces.has(surface)) releaseUnusedSurface(owner, slot);
       });
       for (const active of displayedBeforePreparation) if (owner.active.has(active)) {
         owner.surfaces[active.slot].activate(active.actor); active.runtime.activate(); active.runtime.update(0);
@@ -541,9 +555,7 @@ export function prewarmGltfPredictions(batches: Array<Array<{ key: string; figur
     } catch (error) {
       for (const record of created) if (owner.residents.includes(record) && !owner.active.has(record)
           && prepared.get(record.identity) !== record) releaseResident(owner, record);
-      owner.surfaces.forEach((surface, slot) => {
-        if (!owner.residents.some(record => record.slot === slot)) { surface?.dispose(); delete owner.surfaces[slot]; }
-      });
+      owner.surfaces.forEach((_, slot) => releaseUnusedSurface(owner, slot));
       if (prediction === controller) predictionSignature = '';
       if (!controller.signal.aborted) throw error;
     }
