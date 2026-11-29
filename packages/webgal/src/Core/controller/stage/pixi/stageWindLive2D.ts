@@ -1,7 +1,7 @@
 import type {
   Cubism2InternalModel, Cubism4InternalModel, Live2DLoader, Live2DModel,
 } from 'pixi-live2d-display-webgal';
-import { windAmount, windSeed, windTargetStrength, type WindSample } from './stageWind';
+import { accessoryWind, clothTipMotion, clothWind, windAmount, windSeed, windTargetStrength, type WindSample } from './stageWind';
 
 type CubismInternalModel = Cubism2InternalModel | Cubism4InternalModel;
 type PhysicsJson = {
@@ -432,15 +432,12 @@ function deformWind(map: WindMap, wind: WindSample, seed: number) {
   const { height: h, old, points } = map.rig;
   const phase = wind.phase + seed;
   const force = windAmount(wind, seed);
-  const accessoryX = force * wind.accessory / 100 * h * .055 * (1 + .19 * Math.sin(phase + 2.2) + .07 * Math.sin(phase * 2.1 + 2.2));
+  const accessoryX = accessoryWind(wind, phase, force) * h * .055;
   const accessoryY = Math.abs(accessoryX) * (old ? -1 : 1) * (.26 + .12 * Math.sin(phase * 1.3 + 2.2));
   const response = wind.period / (wind.period + .72);
-  const gust = wind.gust / 100;
-  const mean = wind.direction * wind.strength / 100 * (1 / (1 + .7 * gust) + .44 * gust);
-  const delayed = windAmount({ ...wind, phase: wind.phase - .72 }, seed);
-  const clothGain = wind.cloth / 100 * (mean + (force * .36 + delayed * .64 - mean) * response);
+  const clothGain = clothWind(wind, seed, wind.strength, force, response);
   const clothNear = .88 + response * .10 * Math.sin(phase - .15);
-  const clothTip = .95 + response * (.16 * Math.sin(phase - 1.05) + .045 * Math.sin(phase * 1.67 - .8));
+  const clothTip = clothTipMotion(phase, response);
   const clothRipple = .19 * Math.sin(phase * 1.34 - .6);
   const lift = wind.lift / 100 * wind.strength / 100;
   const up = old ? -1 : 1;

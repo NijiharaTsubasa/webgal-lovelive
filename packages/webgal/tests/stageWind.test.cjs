@@ -57,7 +57,7 @@ test('3D wind uses fixed-step time, the live sprite transform and the current ta
   const at = frame(.1, 1);
   assert.equal(at(.05).hair, .5);
   const full = at(0);
-  assert.equal(full.hair, 1); assert.equal(full.cloth, .8); assert.equal(full.lift, .45);
+  assert.equal(full.hair, 1); assert.ok(full.cloth > 0); assert.equal(full.lift, .45);
   assert.equal(full.rightX, -1); assert.equal(full.upY, 1);
   assert.equal(other(.05, 1)(0), null);
   parent.scale.set(1, 1);
@@ -73,6 +73,37 @@ test('3D wind uses fixed-step time, the live sprite transform and the current ta
   stage.setWind({ enabled: false, fade: 0 }, false);
   clock.__exportCurrentSimulationMs = 400;
   assert.equal(frame(.05, 1), undefined);
+});
+
+test('garments and accessories follow separate waves across authored strengths while steady wind on hair stays steady', () => {
+  const { layer, makeStage, clock } = fixture();
+  const stage = makeStage();
+  const frame = stage.bindCharacter('actor', layer);
+  function samples(strength, direction, cloth, accessory) {
+    clock.__exportCurrentSimulationMs = 0;
+    stage.clearDraft();
+    stage.set('preview', { strength, direction, gust: 0, period: 4, hair: 100, cloth, accessory, fade: 0 });
+    return Array.from({ length: 9 }, (_, i) => {
+      clock.__exportCurrentSimulationMs = i * 500;
+      return { ...frame(0, 1)(0) };
+    });
+  }
+  const low = samples(23, 1, 75, 65);
+  assert.ok(new Set(low.map(w => w.cloth)).size > 1);
+  assert.ok(new Set(low.map(w => w.accessory / w.cloth)).size > 1);
+  for (const strength of [38, 74, 150]) {
+    const higher = samples(strength, 1, 75, 65);
+    const reversed = samples(strength, -1, 75, 65);
+    for (const [i, w] of higher.entries()) {
+      assert.equal(w.hair, strength / 100);
+      for (const channel of ['cloth', 'accessory']) {
+        assert.ok(w[channel] > low[i][channel]);
+        assert.equal(w[channel], -reversed[i][channel]);
+      }
+    }
+  }
+  assert.ok(samples(23, 1, 0, 65).every((w, i) => w.cloth === 0 && w.accessory === low[i].accessory));
+  assert.ok(samples(23, 1, 75, 0).every((w, i) => w.accessory === 0 && w.cloth === low[i].cloth));
 });
 
 test('wind interpolates outgoing target groups and continues the interruption from its authored export time', () => {

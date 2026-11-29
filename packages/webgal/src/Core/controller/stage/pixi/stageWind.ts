@@ -76,12 +76,31 @@ export function sampleWind(state: WindState, now: number): WindSample {
 }
 
 export function windAmount(wind: WindSample, offset: number, strength = wind.strength) {
-  const { phase } = wind;
+  return windAtPhase(wind, offset, strength, wind.phase);
+}
+
+function windAtPhase(wind: WindSample, offset: number, strength: number, phase: number) {
   const gust = wind.gust / 100;
   const wave = .57 * Math.sin(phase + offset) + .28 * Math.sin(.611 * phase + 1.9 * offset)
     + .15 * Math.sin(1.463 * phase - .7 * offset);
   const crest = .5 + .5 * wave;
   return wind.direction * strength / 100 * (1 / (1 + .7 * gust) + 1.45 * gust * crest * crest);
+}
+
+// Sample the free end of a garment. Its gust arrives later than the wind on hair.
+export function clothWind(wind: WindSample, seed: number, strength: number, force: number, response: number) {
+  const gust = wind.gust / 100;
+  const mean = wind.direction * strength / 100 * (1 / (1 + .7 * gust) + .44 * gust);
+  const delayed = windAtPhase(wind, seed, strength, wind.phase - .72);
+  return wind.cloth / 100 * (mean + (force * .36 + delayed * .64 - mean) * response);
+}
+
+export function clothTipMotion(phase: number, response: number) {
+  return .95 + response * (.16 * Math.sin(phase - 1.05) + .045 * Math.sin(phase * 1.67 - .8));
+}
+
+export function accessoryWind(wind: WindSample, phase: number, force: number) {
+  return force * wind.accessory / 100 * (1 + .19 * Math.sin(phase + 2.2) + .07 * Math.sin(phase * 2.1 + 2.2));
 }
 
 export function windTargetStrength(wind: WindSample, key: string) {
@@ -210,10 +229,12 @@ export class StageWind {
       const wind = sampleWind(state, now);
       const strength = windTargetStrength(wind, key);
       if (!strength) return null;
-      const amount = windAmount(wind, offset, strength) / 100;
-      result.hair = amount * wind.hair;
-      result.cloth = amount * wind.cloth;
-      result.accessory = amount * wind.accessory;
+      const force = windAmount(wind, offset, strength);
+      const phase = wind.phase + offset;
+      const response = wind.period / (wind.period + .72);
+      result.hair = force / 100 * wind.hair;
+      result.cloth = wind.cloth && clothWind(wind, offset, strength, force, response) * clothTipMotion(phase, response);
+      result.accessory = wind.accessory && accessoryWind(wind, phase, force);
       result.lift = strength * wind.lift / 10000;
       return result;
     };
