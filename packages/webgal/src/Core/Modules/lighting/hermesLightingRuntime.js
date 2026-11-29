@@ -414,8 +414,9 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
   `;
   const rayCompositeShader=common+accumulation+`
     uniform sampler2D uRayTexture;
+    uniform vec4 uRayFrame;
     void main(){
-      vec3 light=max(vec3(0.0),decodeEnergy(texture2D(uRayTexture,clamp(stagePoint()/uStageSize,vec2(0.0),vec2(1.0))).rgb));
+      vec3 light=max(vec3(0.0),decodeEnergy(texture2D(uRayTexture,clamp((stagePoint()-uRayFrame.xy)/uRayFrame.zw,vec2(0.0),vec2(1.0))).rgb));
       // This pass contains only scattered light. Filtering the complete stage
       // at the shaft resolution resampled the original art and softened edges.
       // SCREEN blends in display space. Gamma-encoding very small scattering
@@ -435,8 +436,10 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
   const opticalDiagnosticShader=common+accumulation+`
     uniform sampler2D uDiagnosticTexture;
     uniform float uDiagnosticMask;
+    uniform vec4 uRayFrame;
     void main(){
-      vec4 sampleValue=texture2D(uDiagnosticTexture,clamp(stagePoint()/uStageSize,vec2(0.0),vec2(1.0)));
+      vec2 p=stagePoint(),uv=uDiagnosticMask>0.5?p/uStageSize:(p-uRayFrame.xy)/uRayFrame.zw;
+      vec4 sampleValue=texture2D(uDiagnosticTexture,clamp(uv,vec2(0.0),vec2(1.0)));
       vec3 color=uDiagnosticMask>0.5?vec3(sampleValue.a):vec3(1.0)-exp(-max(decodeEnergy(sampleValue.rgb),vec3(0.0))*2.1);
       gl_FragColor=vec4(color,1.0);
     }
@@ -1464,10 +1467,9 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
     }
     r.energyType=energyType(r.P,r.app.renderer);
     if(r.rayActive){
-      if(!r.rayFilter){r.rayFilter=createLightFilter(r.P,rayShader,2);r.rayFilter.padding=0;r.rayPlane=new r.P.Sprite(r.P.Texture.WHITE);r.rayPlane.filters=[r.rayFilter];r.rayComposite=energyFlagsFilter(new r.P.Filter(undefined,rayCompositeShader,{...filterUniforms(),uLinearEnergy:r.energyType?1:0}));r.rayComposite.padding=0;r.rayComposite.blendMode=r.P.BLEND_MODES?.SCREEN??3;r.rayDisplay=new r.P.Sprite(r.P.Texture.WHITE);r.rayDisplay.name='hermes-lighting-atmosphere';r.rayDisplay.zIndex=1.8;r.rayDisplay.filters=[r.rayComposite];r.stage.mainStageContainer.addChild(r.rayDisplay);}
+      if(!r.rayFilter){r.rayFrame=new Float32Array([0,0,w,h]);r.rayFilter=createLightFilter(r.P,rayShader,2);r.rayFilter.padding=0;r.rayPlane=new r.P.Sprite(r.P.Texture.WHITE);r.rayPlane.filters=[r.rayFilter];r.rayComposite=energyFlagsFilter(new r.P.Filter(undefined,rayCompositeShader,{...filterUniforms(),uRayFrame:r.rayFrame,uLinearEnergy:r.energyType?1:0}));r.rayComposite.padding=0;r.rayComposite.blendMode=r.P.BLEND_MODES?.SCREEN??3;r.rayDisplay=new r.P.Sprite(r.P.Texture.WHITE);r.rayDisplay.name='hermes-lighting-atmosphere';r.rayDisplay.zIndex=1.8;r.rayDisplay.filters=[r.rayComposite];r.stage.mainStageContainer.addChild(r.rayDisplay);}
       if(reset || !r.rayTexture){r.rayTexture?.destroy(true);r.rayTexture=r.P.RenderTexture.create({width:w,height:h,resolution:(q==='high'?.5:q==='balanced'?.35:.25)*visibleScale,...(r.energyType?{type:r.energyType}:{}),scaleMode:r.P.SCALE_MODES.LINEAR});}
       r.rayPlane.width=w;r.rayPlane.height=h;r.rayFilter.resolution=r.rayTexture.baseTexture.resolution;
-      r.rayDisplay.width=w;r.rayDisplay.height=h;
     }else if(r.rayFilter){r.rayTexture.destroy(true);r.rayPlane.destroy({texture:false,baseTexture:false});r.rayFilter.destroy();r.rayDisplay.parent?.removeChild(r.rayDisplay);r.rayDisplay.destroy({texture:false,baseTexture:false});r.rayComposite.destroy();r.rayComposite=null;r.rayTexture=null;r.rayPlane=null;r.rayDisplay=null;r.rayFilter=null;}
     r.rayLayers=r.rayLayers||new Map();
     for(const [depth,layer] of r.rayLayers)if(!r.rayActive||!r.rayMaskKeys.has(depth)){
@@ -1475,9 +1477,9 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
     }
     if(r.rayActive)for(const depth of r.rayMaskKeys.keys())if(depth!==1.8){
       let layer=r.rayLayers.get(depth);
-      if(!layer){const filter=createLightFilter(r.P,rayShader,2),plane=new r.P.Sprite(r.P.Texture.WHITE),composite=energyFlagsFilter(new r.P.Filter(undefined,rayCompositeShader,filterUniforms())),display=new r.P.Sprite(r.P.Texture.WHITE);filter.padding=0;filter._rayZIndex=depth;plane.filters=[filter];composite.padding=0;composite.blendMode=r.P.BLEND_MODES?.SCREEN??3;display.filters=[composite];display.zIndex=depth;display.name='hermes-lighting-atmosphere';r.stage.mainStageContainer.addChild(display);layer={filter,plane,composite,display,texture:null};r.rayLayers.set(depth,layer);}
+      if(!layer){const filter=createLightFilter(r.P,rayShader,2),plane=new r.P.Sprite(r.P.Texture.WHITE),composite=energyFlagsFilter(new r.P.Filter(undefined,rayCompositeShader,{...filterUniforms(),uRayFrame:r.rayFrame})),display=new r.P.Sprite(r.P.Texture.WHITE);filter.padding=0;filter._rayZIndex=depth;plane.filters=[filter];composite.padding=0;composite.blendMode=r.P.BLEND_MODES?.SCREEN??3;display.filters=[composite];display.zIndex=depth;display.name='hermes-lighting-atmosphere';r.stage.mainStageContainer.addChild(display);layer={filter,plane,composite,display,texture:null};r.rayLayers.set(depth,layer);}
       if(reset||!layer.texture){layer.texture?.destroy(true);layer.texture=r.P.RenderTexture.create({width:w,height:h,resolution:r.rayTexture.baseTexture.resolution,...(r.energyType?{type:r.energyType}:{}),scaleMode:r.P.SCALE_MODES.LINEAR});}
-      layer.plane.width=layer.display.width=w;layer.plane.height=layer.display.height=h;layer.filter.resolution=layer.texture.baseTexture.resolution;
+      layer.plane.width=w;layer.plane.height=h;layer.filter.resolution=layer.texture.baseTexture.resolution;
     }
     // Lighting-density preview modes may downsample emission and masks, but
     // must not resample the original background artwork through this pass.
@@ -1494,10 +1496,10 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
       if(r.diagnosticPlane){r.diagnosticPlane.parent?.removeChild(r.diagnosticPlane);r.diagnosticPlane.destroy({texture:false,baseTexture:false});r.diagnosticFilter.destroy();r.diagnosticPlane=null;r.diagnosticFilter=null;}
       if(!r.rayActive)diagnosticView='off';return;
     }
-    if(!r.diagnosticPlane){r.diagnosticFilter=energyFlagsFilter(new r.P.Filter(undefined,opticalDiagnosticShader,{...filterUniforms(),uDiagnosticTexture:r.P.Texture.EMPTY,uDiagnosticMask:0}));r.diagnosticFilter.padding=0;r.diagnosticPlane=new r.P.Sprite(r.P.Texture.WHITE);r.diagnosticPlane.name='hermes-lighting-diagnostic';r.diagnosticPlane.zIndex=100;r.diagnosticPlane.filters=[r.diagnosticFilter];r.stage.mainStageContainer.addChild(r.diagnosticPlane);}
+    if(!r.diagnosticPlane){r.diagnosticFilter=energyFlagsFilter(new r.P.Filter(undefined,opticalDiagnosticShader,{...filterUniforms(),uDiagnosticTexture:r.P.Texture.EMPTY,uDiagnosticMask:0,uRayFrame:r.rayFrame}));r.diagnosticFilter.padding=0;r.diagnosticPlane=new r.P.Sprite(r.P.Texture.WHITE);r.diagnosticPlane.name='hermes-lighting-diagnostic';r.diagnosticPlane.zIndex=100;r.diagnosticPlane.filters=[r.diagnosticFilter];r.stage.mainStageContainer.addChild(r.diagnosticPlane);}
     r.diagnosticValues=makeUniforms(currentConfig,null,[],true,null,r.diagnosticValues);loadUniforms(r.diagnosticFilter,r.diagnosticValues);
     Object.assign(r.diagnosticFilter.uniforms,{uLinearEnergy:r.energyType?1:0,uDiagnosticMask:diagnosticView==='occlusion'?1:0,uDiagnosticTexture:diagnosticView==='occlusion'?(r.maskGroups.get(r.rayMaskKey)?.rt||r.P.Texture.EMPTY):r.rayTexture});
-    r.diagnosticPlane.width=stageWidth;r.diagnosticPlane.height=stageHeight;r.diagnosticFilter.resolution=r.rtPresentationScale;
+    const mask=diagnosticView==='occlusion',frame=r.rayFrame;r.diagnosticPlane.x=mask?0:frame[0];r.diagnosticPlane.y=mask?0:frame[1];r.diagnosticPlane.width=mask?stageWidth:frame[2];r.diagnosticPlane.height=mask?stageHeight:frame[3];r.diagnosticFilter.resolution=r.rtPresentationScale;
   }
   const goboThumbnails={};
   function createGoboAtlas(P){
@@ -1680,7 +1682,7 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
     const q=previewLightingQuality(c.quality);u.uSoftSamples=q==='high'?17:q==='balanced'?9:5;u.uHaloSamples=u.uSoftSamples;u.uRimPixel=Math.max(1.5,stageWidth/1280);
     if(receiver===null){u.uRayTexture=r.rayTexture || r.P.Texture.EMPTY;u.uRayEnabled=r.rayActive?1:0;}
     if(receiver==='rays'){
-      const rayDepth=c.lights[indices[0]]?.rayZIndex??1.8;u.uOcclusion=r.maskGroups.get(r.rayMaskKeys?.get(rayDepth)??r.rayMaskKey)?.rt || r.P.Texture.EMPTY;if(rayDepth!==1.8&&!r.rayMaskKeys?.get(rayDepth))u.uOcclusion=r.P.Texture.EMPTY;u.uRaySamples=q==='high'?64:q==='balanced'?40:24;u.uRimPixel=1/Math.max(.0001,r.rayTexture?.baseTexture.resolution||1);u.uWorldToStage.set([1,0,0,0,1,0,0,0,1]);u.uStageToWorld.set(u.uWorldToStage);
+      const rayDepth=c.lights[indices[0]]?.rayZIndex??1.8;u.uOcclusion=r.maskGroups.get(r.rayMaskKeys?.get(rayDepth)??r.rayMaskKey)?.rt || r.P.Texture.EMPTY;if(rayDepth!==1.8&&!r.rayMaskKeys?.get(rayDepth))u.uOcclusion=r.P.Texture.EMPTY;u.uRaySamples=q==='high'?64:q==='balanced'?40:24;u.uRimPixel=1/Math.max(.0001,r.rayTexture?.baseTexture.resolution||1);const f=r.rayFrame;u.uWorldToStage.set([f[2]/stageWidth,0,0,0,f[3]/stageHeight,0,f[0],f[1],1]);
       u.uClippedEdges.fill(0);
       for(const figure of selectedFigures({figures:'all'}).filter(o=>rayDepth===1.8||(r.stage.figureContainer?.zIndex??2)>rayDepth)){try{const b=figure.pixiContainer.getBounds(true),points=[[b.x,b.y],[b.x+b.width,b.y],[b.x,b.y+b.height],[b.x+b.width,b.y+b.height]].map(([x,y])=>({x:(m.d*(x-m.tx)-m.c*(y-m.ty))*inv,y:(m.a*(y-m.ty)-m.b*(x-m.tx))*inv}));
         if(points.some(p=>p.x<0))u.uClippedEdges[0]=1;if(points.some(p=>p.y<0))u.uClippedEdges[1]=1;
@@ -1881,6 +1883,16 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
       resizeResources(false);syncTargetFilters(currentConfig);captureSilhouette(now,force===true);
       const previousParent=r.app.stage.enableTempParent();try{r.app.stage.updateTransform();}finally{r.app.stage.disableTempParent(previousParent);}
       if(r.rayFilter){
+        // Include any stage space revealed by the camera, using the existing ray texture.
+        const m=r.stage.mainStageContainer.worldTransform,screen=r.app.renderer.screen,f=r.rayFrame;
+        const det=m.a*m.d-m.b*m.c;
+        if(Math.abs(det)>1e-8){
+          const ax=m.d*screen.width/det,bx=-m.c*screen.height/det,ay=-m.b*screen.width/det,by=m.a*screen.height/det,
+            x=(m.c*m.ty-m.d*m.tx)/det,y=(m.b*m.tx-m.a*m.ty)/det;
+          f[0]=Math.min(0,x+Math.min(0,ax)+Math.min(0,bx));f[1]=Math.min(0,y+Math.min(0,ay)+Math.min(0,by));
+          f[2]=Math.max(stageWidth,x+Math.max(0,ax)+Math.max(0,bx))-f[0];f[3]=Math.max(stageHeight,y+Math.max(0,ay)+Math.max(0,by))-f[1];
+        }
+        for(const display of [r.rayDisplay,...Array.from(r.rayLayers.values(),layer=>layer.display)]){display.x=f[0];display.y=f[1];display.width=f[2];display.height=f[3];}
         updateLightFilter(r.rayFilter,currentConfig,'rays');
         const renderer=r.app.renderer,target=renderer.renderTexture,previous=target?.current,source=target?.sourceFrame?.clone?.(),destination=target?.destinationFrame?.clone?.();
         try{renderer.render(r.rayPlane,{renderTexture:r.rayTexture,clear:true});
