@@ -50,9 +50,9 @@ export function createPreviewQuality(win, stage, offlineHost) {
       ? 'balanced'
       : authored;
   }
-  function containsGltfFigure(target) {
+  function containsModelFigure(target) {
     return stage()?.getFigureObjects?.().some(figure => {
-      if (figure.sourceType !== 'gltf') return false;
+      if (figure.sourceType !== 'gltf' && figure.sourceType !== 'live2d') return false;
       for (let container = figure.pixiContainer; container; container = container.parent) {
         if (container === target) return true;
       }
@@ -83,7 +83,7 @@ export function createPreviewQuality(win, stage, offlineHost) {
         Number.isFinite(resolution) &&
         resolution > 0 &&
         Math.abs(resolution - parentResolution) > 1e-6 &&
-        !containsGltfFigure(capture.target) &&
+        !containsModelFigure(capture.target) &&
         frame.width > 0 &&
         frame.height > 0
       ) {
@@ -96,12 +96,12 @@ export function createPreviewQuality(win, stage, offlineHost) {
     if (typeof s.originalPush === 'function') {
       s.push = function (target, filters) {
         const scale = lightingScale();
-        // Keep 3D artwork on its native compositing grid, including parent filters.
+        // Keep Live2D and glTF on their native compositing grid, including parent filters.
         if (
           scale >= 1 ||
           !['legacy', 'extreme'].includes(mode) ||
           this.roundFrame !== s.round ||
-          containsGltfFigure(target)
+          containsModelFigure(target)
         )
           return s.originalPush.apply(this, arguments);
         const saved = [];
