@@ -667,12 +667,15 @@ export default class PixiStage {
     let disposed = false;
     let texture: PIXI.Texture | undefined;
     let runtime: GltfCharacterRuntime | undefined;
+    let windForFrame: ReturnType<StageMotion['wind']['bindCharacter']> | undefined;
     const app = this.currentApp;
     const tick = () => {
       if (disposed || !runtime || !texture || !runtime.isActive) return;
       try {
         const render = offlineExportHost?.shouldRenderGltfFrames?.() !== false;
-        runtime.update(((app?.ticker.elapsedMS ?? 0) * (app?.ticker.speed ?? 1)) / 1000, render);
+        const speed = app?.ticker.speed ?? 1;
+        const delta = ((app?.ticker.elapsedMS ?? 0) * speed) / 1000;
+        runtime.update(delta, render, !object.isExiting ? windForFrame?.(delta, speed) : undefined);
         if (render) texture.baseTexture.update();
       } catch (error) {
         logger.error('glTF character update failed', error);
@@ -731,6 +734,7 @@ export default class PixiStage {
         // Give each lease its own Pixi texture instead of the canvas-keyed cache.
         texture = new PIXI.Texture(new PIXI.BaseTexture(loaded.canvas));
         const sprite = new GltfCharacterSprite(texture, bounds);
+        windForFrame = this.stageMotion.wind.bindCharacter(key, sprite);
         this.setContainerInitialPosition({
           container,
           childContainer: sprite,

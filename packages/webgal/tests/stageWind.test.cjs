@@ -43,6 +43,38 @@ function fixture() {
   return { figureObjects, layer, makeStage, clock, state, readWind, sampleWind, windTargetStrength, installWindPhysicsLabels };
 }
 
+test('3D wind uses fixed-step time, the live sprite transform and the current target or preview', () => {
+  const { layer, makeStage, clock } = fixture();
+  const stage = makeStage();
+  const parent = new PIXI.Container(), sprite = new PIXI.Container();
+  layer.addChild(parent); parent.addChild(sprite);
+  const frame = stage.bindCharacter('A', sprite);
+  const other = stage.bindCharacter('B', parent);
+  assert.equal(frame(.05, 1), undefined);
+  stage.setWind({ target: 'A', strength: 100, gust: 0, lift: 45, cloth: 80, fade: 100 }, false);
+  clock.__exportCurrentSimulationMs = 100;
+  parent.scale.set(-2, 3);
+  const at = frame(.1, 1);
+  assert.equal(at(.05).hair, .5);
+  const full = at(0);
+  assert.equal(full.hair, 1); assert.equal(full.cloth, .8); assert.equal(full.lift, .45);
+  assert.equal(full.rightX, -1); assert.equal(full.upY, 1);
+  assert.equal(other(.05, 1)(0), null);
+  parent.scale.set(1, 1);
+  sprite.rotation = Math.PI / 2;
+  const rotated = frame(.05, 1)(0);
+  assert.ok(Math.abs(rotated.rightY - 1) < 1e-8 && Math.abs(rotated.upX + 1) < 1e-8);
+  stage.set('editor', { target: 'B', direction: -1, fade: 0, lift: 80 });
+  assert.equal(frame(.05, 1)(0), null);
+  const draft = other(.05, 1)(0);
+  assert.ok(draft.hair < 0 && draft.lift > 0);
+  stage.clear('editor');
+  assert.equal(frame(.05, 1)(0).hair, 1);
+  stage.setWind({ enabled: false, fade: 0 }, false);
+  clock.__exportCurrentSimulationMs = 400;
+  assert.equal(frame(.05, 1), undefined);
+});
+
 test('wind interpolates outgoing target groups and continues the interruption from its authored export time', () => {
   const { makeStage, clock, state, readWind, sampleWind, windTargetStrength } = fixture();
   const stage = makeStage();

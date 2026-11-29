@@ -1,5 +1,5 @@
 import { webgalStore } from '@/store/store';
-import type { OffscreenCharacter } from 'webgal-lovelive-gltf-renderer';
+import type { CharacterWindSampler, OffscreenCharacter } from 'webgal-lovelive-gltf-renderer';
 import type { BlinkParam, FocusParam } from '@/Core/live2DCore';
 import type { GltfPreloadRequest } from './gltfPrefetchPlan';
 import { fixedGltfResources, resolveFigureConfig } from './fixedGltfResources';
@@ -158,8 +158,8 @@ export class GltfCharacterRuntime {
     this.focus = { ...value };
     this.character.setFocus(this.focus);
   }
-  public update(delta: number, render = true) {
-    if (this.isActive) this.character.update(delta, render);
+  public update(delta: number, render = true, sampleWind?: CharacterWindSampler) {
+    if (this.isActive) this.character.update(delta, render, sampleWind);
   }
   public renderCurrentPose() {
     if (!this.isReady) throw new Error('glTF pose is not ready to render');

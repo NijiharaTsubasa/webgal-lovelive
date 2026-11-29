@@ -1,4 +1,5 @@
 import type { Container } from 'pixi.js';
+import type { CharacterWind, CharacterWindSampler } from 'webgal-lovelive-gltf-renderer';
 import type { Live2DModel } from 'pixi-live2d-display-webgal';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
 import type PixiStage from './PixiController';
@@ -194,6 +195,47 @@ export class StageWind {
   private sample(now = motionTime()) {
     const state = this.state();
     return inMotion(state, now) ? sampleWind(state, now) : undefined;
+  }
+
+  public bindCharacter(key: string, sprite: Container) {
+    const offset = windSeed(key);
+    const position = sprite.toGlobal(sprite.pivot);
+    const result: CharacterWind = { rightX: 1, rightY: 0, upX: 0, upY: 1, hair: 0, cloth: 0, accessory: 0, lift: 0 };
+    let state: WindState | undefined;
+    let frameEnd = 0;
+    let millisecondsPerSecond = 1000;
+    const sample: CharacterWindSampler = remaining => {
+      const now = frameEnd - remaining * millisecondsPerSecond;
+      if (!inMotion(state, now)) return null;
+      const wind = sampleWind(state, now);
+      const strength = windTargetStrength(wind, key);
+      if (!strength) return null;
+      const amount = windAmount(wind, offset, strength) / 100;
+      result.hair = amount * wind.hair;
+      result.cloth = amount * wind.cloth;
+      result.accessory = amount * wind.accessory;
+      result.lift = strength * wind.lift / 10000;
+      return result;
+    };
+    return (delta: number, speed: number) => {
+      state = this.state();
+      if (!state) return undefined;
+      frameEnd = motionTime();
+      millisecondsPerSecond = speed > 0 ? 1000 / speed : 1000;
+      if (!inMotion(state, frameEnd - (Math.max(0, delta) + 1 / 60) * millisecondsPerSecond)) return undefined;
+      // Update ancestor and sprite transforms even on offline frames that skip the Pixi render.
+      sprite.toGlobal(sprite.pivot, position);
+      const { a, b, c, d } = sprite.worldTransform;
+      const sign = Math.sign(a * d - b * c);
+      if (!sign) return undefined;
+      // Invert the linear Pixi transform and convert its downward Y axis to camera-up.
+      const right = sign / Math.hypot(d, b), up = sign / Math.hypot(c, a);
+      result.rightX = d * right;
+      result.rightY = b * right;
+      result.upX = c * up;
+      result.upY = a * up;
+      return sample;
+    };
   }
 
   public refresh(now = motionTime()) {

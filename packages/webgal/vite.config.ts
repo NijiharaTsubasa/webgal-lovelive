@@ -12,6 +12,8 @@ const env = process.env.NODE_ENV;
 console.log(env);
 
 export default defineConfig({
+  // Basis and Jolt resolve their worker/WASM assets relative to the renderer modules.
+  optimizeDeps: { exclude: ['webgal-lovelive-gltf-renderer'] },
   plugins: [
     react(),
     loadVersion(),

@@ -106,7 +106,7 @@ function moveMatrix(matrix: Matrix, pivot: { x: number; y: number }, step: WalkS
 
 export class StageMotion {
   private readonly layer = new Container();
-  private readonly wind: StageWind;
+  public readonly wind: StageWind;
   private readonly colorBaselines = new WeakMap<IScene, Map<number, { key: string; colors: FigureColors }>>();
   private colorDraft?: {
     owner: unknown; key: string; line: number; values: FigureColors; wanted: FigurePreviewValues;

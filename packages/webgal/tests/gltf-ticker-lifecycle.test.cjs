@@ -40,6 +40,7 @@ function fixture(t) {
   class Sprite { width = 1; height = 1; }, {}, { error: (...args) => errors.push(args) }, () => undefined, bounds => bounds ?? [0,0,0,0], {x:0,y:0,instant:false});
   const stage = new Stage();
   Object.assign(stage, { currentApp: { ticker }, figureObjects: [], stageWidth: 100, stageHeight: 100,
+    stageMotion: { wind: { bindCharacter: () => () => undefined } },
     figureContainer: { addChild() {} }, applyFigureMetadata() {}, getCurrentMouthValue: () => null,
     getStageObjByUuid(uuid) { return this.figureObjects.find(object => object.uuid === uuid); },
     removeStageObjectByKey(key) {

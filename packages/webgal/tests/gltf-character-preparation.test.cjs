@@ -160,8 +160,9 @@ test('experimental mesh cloth setting reaches residency options and direct actor
 test('glTF runtime forwards drawing policy while preserving elapsed animation time',()=>{
  const calls=[],{GltfCharacterRuntime}=load();
  const runtime=new GltfCharacterRuntime({update:(...args)=>calls.push(args),dispose(){}});
- runtime.update(.1,false);runtime.update(.2);
- assert.deepEqual(calls,[[.1,false],[.2,true]]);
+ const sampleWind=()=>null;
+ runtime.update(.1,false,sampleWind);runtime.update(.2);
+ assert.deepEqual(calls,[[.1,false,sampleWind],[.2,true,undefined]]);
  runtime.dispose();runtime.update(.3,false);
  assert.equal(calls.length,2);
 });
