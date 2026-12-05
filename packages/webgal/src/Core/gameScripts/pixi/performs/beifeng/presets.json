@@ -1,4 +1,6 @@
 [
+  {"id": "bfDownpour", "kind": "downpour", "count": 600, "spectacle": true},
+  {"id": "bfDownpour2", "kind": "downpour2", "count": 640, "spectacle": true},
   {"id": "bfFireflies", "kind": "fireflies", "count": 86},
   {"id": "bfSunDust", "kind": "sunDust", "count": 68},
   {"id": "bfDandelion", "kind": "dandelion", "count": 38},

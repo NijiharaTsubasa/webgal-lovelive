@@ -1,5 +1,5 @@
-// Ported from 北风猫 WebGAL 1.1, assets/index-CqRG6ihg.js, lines 5395–5687.
-// Source SHA-256: 2dbb9465b511d6edec08694acc9bf3a7ed72c638f7758b76ada73e26715dd46e
+// Ported from the 北风猫 WebGAL 1.1 cumulative bug-fix patch, assets/index-CqRG6ihg.js.
+// Source SHA-256: 2b1bb1ccb833702139445d289b3738e28c79ea89427da36f9e0fd008eabce65a
 export function installBeifengEffects(api, catalog) {
   const { engine, register, Container, Sprite, Texture } = api;
   const TAU = Math.PI * 2;
@@ -87,6 +87,68 @@ export function installBeifengEffects(api, catalog) {
         g.addColorStop(1, 'rgba(255,255,255,0)');
         c.fillStyle = g;
         c.fillRect(0, y, 128, 2);
+      }
+    } else if (kind === 'rainThread') {
+      // A fine lit edge and a darker underside keep the distant shower legible on stone and sky.
+      for (const [offset, mid, tip] of [
+        [8, 'rgba(64,87,101,.38)', 'rgba(58,80,93,.6)'],
+        [0, 'rgba(219,235,242,.83)', 'rgba(245,252,255,.96)'],
+      ]) {
+        const g = c.createLinearGradient(3, 0, 123, 0);
+        g.addColorStop(0, 'rgba(192,213,225,0)');
+        g.addColorStop(0.36, mid);
+        g.addColorStop(0.93, tip);
+        g.addColorStop(1, 'rgba(220,236,245,0)');
+        c.fillStyle = g;
+        c.beginPath();
+        c.moveTo(2, 64 + offset);
+        c.quadraticCurveTo(80, 53 + offset, 120, 42 + offset);
+        c.quadraticCurveTo(129, 61 + offset, 119, 84 + offset);
+        c.quadraticCurveTo(70, 72 + offset, 2, 64 + offset);
+        c.fill();
+      }
+    } else if (kind === 'rainDrop' || kind === 'rainNear') {
+      // A refracted edge and a small lit head; lens-near drops lose the hard contour.
+      const soft = kind === 'rainNear';
+      for (const [x, y, rx, ry, color] of soft
+        ? [
+            [63, 64, 62, 44, 'rgba(115,146,166,.40)'],
+            [80, 62, 46, 35, 'rgba(218,235,243,.67)'],
+            [91, 54, 25, 18, 'rgba(255,255,255,.64)'],
+          ]
+        : [
+            [64, 64, 62, 23, 'rgba(139,171,190,.55)'],
+            [81, 67, 44, 33, 'rgba(75,100,115,.56)'],
+            [90, 61, 35, 31, 'rgba(226,245,252,.96)'],
+            [98, 53, 19, 14, 'rgba(255,255,255,1)'],
+          ]) {
+        c.save();
+        c.translate(x, y);
+        c.scale(rx, ry);
+        const g = c.createRadialGradient(0, 0, 0, 0, 0, 1);
+        g.addColorStop(0, color);
+        g.addColorStop(soft ? 0.23 : 0.48, color);
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        c.fillStyle = g;
+        c.fillRect(-1, -1, 2, 2);
+        c.restore();
+      }
+    } else if (kind === 'rainSplash') {
+      c.strokeStyle = 'rgba(225,241,255,.75)';
+      c.lineWidth = 2.5;
+      c.beginPath();
+      c.ellipse(64, 92, 48, 11, 0, 0, TAU);
+      c.stroke();
+      c.fillStyle = 'rgba(240,248,255,.88)';
+      for (const [x, y, rx, ry, angle] of [
+        [27, 49, 2.8, 6, -0.65],
+        [46, 65, 2, 4, -0.4],
+        [83, 47, 2.5, 6, 0.5],
+        [101, 60, 2, 4, 0.8],
+      ]) {
+        c.beginPath();
+        c.ellipse(x, y, rx, ry, angle, 0, TAU);
+        c.fill();
       }
     } else if (kind === 'seed') {
       c.strokeStyle = 'rgba(255,255,255,.8)';
@@ -672,8 +734,9 @@ export function installBeifengEffects(api, catalog) {
       textures = new Map(),
       particles = [],
       decor = [];
-    const count = foreground ? Math.ceil(preset.count * 0.6) : Math.floor(preset.count * 0.4),
-      kind = preset.kind;
+    const kind = preset.kind,
+      frontShare = kind === 'downpour2' ? 0.21 : 0.6;
+    const count = foreground ? Math.ceil(preset.count * frontShare) : Math.floor(preset.count * (1 - frontShare));
     function sprite(shape, tint = 0xffffff, additive = true) {
       if (!textures.has(shape)) textures.set(shape, drawTexture(shape));
       const s = new Sprite(textures.get(shape));
@@ -705,6 +768,7 @@ export function installBeifengEffects(api, catalog) {
       decoration('ring', [0xffedb5, 0xc39bff], 2, 'magicRing');
       decoration('haze', 0xcba0ff, 1, 'core');
     }
+    if ((kind === 'downpour' || kind === 'downpour2') && !foreground) decoration('haze', 0xc5d8e4, 5, 'rainMist');
     if (kind === 'thunder') {
       decoration('lightning', [0xc5ddff, 0xc0b6ff], 2, 'bolt');
       decoration('haze', 0xb4caff, 1, 'flash');
@@ -740,6 +804,25 @@ export function installBeifengEffects(api, catalog) {
         shape = i % 5 ? 'glow' : 'star';
         tint = i % 3 ? 0xffdc8f : 0xc3a1ff;
       }
+      if (kind === 'downpour2') {
+        p.depth = foreground ? 0.46 + 0.54 * p.z : 0.06 + 0.39 * p.z;
+        shape = foreground ? (p.depth > 0.92 ? 'rainNear' : 'rainDrop') : 'rainThread';
+        tint = foreground ? 0xf1f9ff : 0xe3f0f6;
+        add = false;
+        if (i % (foreground ? 4 : 12) === 0 && p.depth < 0.92) {
+          p.splash = sprite('rainSplash', 0xd4e6f1, false);
+          p.splash.anchor.set(0.5, 92 / 128);
+        }
+      }
+      if (kind === 'downpour') {
+        shape = 'trail';
+        tint = foreground ? 0xe1eff8 : 0xadc1d0;
+        add = false;
+        if (foreground && i % 4 === 0) {
+          p.splash = sprite('rainSplash', 0xd4e6f1, false);
+          p.splash.anchor.set(0.5, 92 / 128);
+        }
+      }
       if (kind === 'thunder') {
         shape = 'trail';
         tint = 0xb0d4ff;
@@ -772,6 +855,8 @@ export function installBeifengEffects(api, catalog) {
       p.s = sprite(shape, tint, add);
       particles.push(p);
     }
+    // Integral of the crosswind, so rain and impact points agree at any frame rate.
+    const rainWind = (t) => 0.23 * t + 0.13 * (1 - Math.cos(t * 0.83)) + 0.02 * Math.sin(t * 1.7);
     let elapsed = 0,
       destroyed = false;
     function render() {
@@ -782,7 +867,13 @@ export function installBeifengEffects(api, catalog) {
       const cx = w * 0.5,
         cy = h * 0.46,
         depth = foreground ? 1 : 0.72;
-      container.alpha = clamp(t / 0.65) * (foreground ? 1 : 0.65);
+      const wind = kind === 'downpour' || kind === 'downpour2' ? rainWind(t) : 0;
+      const rainSlope = kind === 'downpour2' ? 0.23 + 0.1079 * Math.sin(t * 0.83) + 0.034 * Math.cos(t * 1.7) : 0;
+      const rainAngle =
+        kind === 'downpour'
+          ? Math.PI / 2 + Math.atan(0.23 + 0.1079 * Math.sin(t * 0.83) + 0.034 * Math.cos(t * 1.7))
+          : 0;
+      container.alpha = clamp(t / 0.65) * (foreground ? 1 : kind === 'downpour2' ? 0.94 : 0.65);
       for (const d of decor) {
         const s = d.s,
           i = d.i,
@@ -828,6 +919,15 @@ export function installBeifengEffects(api, catalog) {
             s.height = (1080 + i * 130) * u;
             s.rotation = t * (i ? -0.2 : 0.17);
             s.alpha = 0.42;
+            break;
+          case 'rainMist':
+            s.position.set(
+              (w * (i + 0.5)) / 5 + w * 0.09 * Math.sin(t * 0.48 + phase),
+              h * (0.89 + 0.06 * Math.sin(t * 0.32 + phase)),
+            );
+            s.width = w * (0.55 + i * 0.04);
+            s.height = h * (0.21 + 0.04 * Math.cos(t * 0.6 + phase));
+            s.alpha = 0.23;
             break;
           case 'bolt': {
             const period = 3.5 + i * 0.6,
@@ -909,6 +1009,72 @@ export function installBeifengEffects(api, catalog) {
             alpha = Math.sin(q * Math.PI) * 0.9;
             rotation = a;
             break;
+          }
+          case 'downpour2': {
+            const z = p.depth,
+              speed = (670 + 2350 * z) * (0.86 + 0.21 * p.speed) * u,
+              margin = 150 * u;
+            const ground = p.splash ? h * (0.66 + 0.33 * z) : h + margin,
+              fall = (ground + margin) / speed;
+            const cycle = fall + (p.splash ? 0.17 : 0),
+              age = wrap(t + p.y * cycle, cycle),
+              impact = p.splash && age >= fall;
+            const q = Math.min(age / fall, 1),
+              approach = 0.05 + 0.23 * z,
+              zoom = 1 / (1 - approach * q);
+            const lane =
+              wrap(p.x * (w + 2 * margin) - speed * (impact ? rainWind(t - age + fall) : wind), w + 2 * margin) -
+              margin -
+              cx;
+            x = cx + lane * zoom;
+            y = -margin + (ground + margin) * (1 - approach) * q * zoom;
+            s.visible = !impact;
+            s.position.set(x, y);
+            s.rotation = Math.atan2(1 - approach, (lane * approach) / (ground + margin) - rainSlope / zoom);
+            s.width = (foreground ? (35 + 91 * z * z) * (0.74 + 0.34 * p.speed) : 54 + 65 * p.z) * zoom * u;
+            s.height = (foreground ? 3 + 13 * z * z + (z > 0.92 ? 7 : 0) : 4.5 + 5.5 * p.z) * zoom * u;
+            s.alpha = foreground ? (z > 0.92 ? 0.38 : 0.55 + 0.17 * z) : 0.62 + 0.28 * p.z;
+            if (p.splash) {
+              const b = p.splash;
+              b.visible = !!impact;
+              if (impact) {
+                const f = (age - fall) / 0.17;
+                b.position.set(x, ground);
+                b.width = (12 + 58 * f) * z * zoom * u;
+                b.height = (8 + 44 * Math.sin(f * Math.PI)) * z * zoom * u;
+                b.alpha = (0.38 + 0.5 * z) * (1 - f);
+              }
+            }
+            continue;
+          }
+          case 'downpour': {
+            const speed = (foreground ? 2100 : 1250) * (0.74 + 0.55 * p.z) * u,
+              margin = 120 * u;
+            const ground = p.splash ? h * (0.78 + 0.21 * p.z) : h + margin,
+              fall = (ground + margin) / speed;
+            const cycle = fall + (p.splash ? 0.17 : 0),
+              age = wrap(t + p.y * cycle, cycle),
+              impact = p.splash && age >= fall;
+            x =
+              wrap(p.x * (w + margin) - speed * (impact ? rainWind(t - age + fall) : wind), w + margin) - margin * 0.5;
+            s.visible = !impact;
+            s.position.set(x, age * speed - margin);
+            s.rotation = rainAngle;
+            s.width = (foreground ? 60 + 100 * p.z : 26 + 42 * p.z) * u;
+            s.height = (foreground ? 5 + 7 * p.z : 3 + 4 * p.z) * u;
+            s.alpha = (foreground ? 0.66 : 0.53) + 0.24 * p.z;
+            if (p.splash) {
+              const b = p.splash;
+              b.visible = !!impact;
+              if (impact) {
+                const q = (age - fall) / 0.17;
+                b.position.set(x, ground);
+                b.width = (12 + 58 * q) * u;
+                b.height = (8 + 44 * Math.sin(q * Math.PI)) * u;
+                b.alpha = 0.82 * (1 - q);
+              }
+            }
+            continue;
           }
           case 'thunder': {
             const q = wrap(p.y + t * 0.38 * p.speed, 1);
