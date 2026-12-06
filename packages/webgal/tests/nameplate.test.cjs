@@ -33,7 +33,8 @@ test('composed figures match the head package only, including higher-priority bo
   assert.equal(match(head),'mygo');
   assert.equal(match(`${head}+game/3d/figure/llas/ch0001_co0001/config.json`),'mygo');
  }
- for(const member of ['035','041','1036']) assert.equal(match(`/bangdream/${member}_cos_live_default/config.json`),undefined);
+ assert.equal(match('/035_cos_live_default/config.json+/037_cos_live_default/config.json'),'bangdream-raise-a-suilen');
+ for(const member of ['000','041','1036']) assert.equal(match(`/bangdream/${member}_cos_live_default/config.json`),undefined);
  assert.equal(match('/unknown/config.json+/037_cos_live_default/config.json'),undefined);
  assert.equal(match('/ch0002_co0001/config.json+/037_cos_live_default/config.json'),'llas-ch0002');
  assert.equal(match('GAME\\FIGURE\\%30%33%37_cos_live_default\\CONFIG.JSON+/ch0001_co0001/config.json'),'mygo');
@@ -63,7 +64,7 @@ test('LLAS theme rules reference complete assets and preserve the default with t
 test('costume wildcards select the middle member digits and band keywords match anywhere',()=>{
  const template=JSON.parse(fs.readFileSync(path.resolve(__dirname,'../../../themes/llas/template.json'),'utf8'));
  const match=p=>resolveNameplate({...base,freeFigure:[{key:'actor',name:p}]},template['nameplate-rules']);
- for(const member of ['1021','1022','1023','1031','1032','1033','1041','1042','1043','1051','1052']) {
+ for(const member of ['1021','1022','1023','1031','1032','1033','1041','1042','1043','1051','1052','9012','9013']) {
   assert.equal(match(`custom/models/3d_costume_1003${member}01/config.json`),`hasunosora-${member}`);
   assert.equal(match(`custom/models/3d_costume_9999${member}88/config.json`),`hasunosora-${member}`);
  }
