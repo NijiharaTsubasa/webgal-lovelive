@@ -1,7 +1,7 @@
 import { ISentence } from '@/Core/controller/scene/sceneInterface';
 import { logger } from '@/Core/util/logger';
 import { getFigurePositionFromArgs, getNumberArgByKey, getStringArgByKey } from '@/Core/util/getSentenceArg';
-import { IStageState } from '@/Core/Modules/stage/stageInterface';
+import { beginSpeech, type Speech } from './speakers';
 import {
   audioContextWrapper,
   ensureAudioContextReady,
@@ -26,11 +26,11 @@ export const playVocal = (sentence: ISentence) => {
   let volume = getNumberArgByKey(sentence, 'volume') ?? 100; // 获取语音的音量比
   volume = Math.max(0, Math.min(volume, 100)); // 限制音量在 0-100 之间
 
-  let pos = getFigurePositionFromArgs(sentence) || 'center';
+  const pos = getFigurePositionFromArgs(sentence) || 'center';
 
-  let key = getStringArgByKey(sentence, 'figureId') ?? '';
+  const key = getStringArgByKey(sentence, 'figureId') ?? '';
 
-  let figureAssociatedAnimation: IStageState['figureAssociatedAnimation'] = [];
+  let speech: Speech | undefined;
   let bufferLength = 0;
 
   // 先停止之前的语音
@@ -66,24 +66,16 @@ export const playVocal = (sentence: ISentence) => {
       startTimer = setTimeout(async () => {
         if (isOver) return;
         const currentStageState = stageStateManager.getViewStageState();
-        const freeFigure = currentStageState.freeFigure;
-        figureAssociatedAnimation = currentStageState.figureAssociatedAnimation;
         const VocalControl = document.getElementById('currentVocal') as HTMLMediaElement | null;
         if (VocalControl === null) {
           isOver = true;
           return;
         }
         VocalControl.currentTime = 0;
-        key = key ? key : `fig-${pos}`;
-        const animationItem = figureAssociatedAnimation.find((tid) => tid.targetId === key);
-        if (animationItem) {
+        const group = beginSpeech(key || `fig-${pos}`, currentStageState, pos);
+        speech = group;
+        if (group.hasAnimation) {
           resetMaxAudioLevel();
-          const foundFigure = freeFigure.find((figure) => figure.key === key);
-
-          if (foundFigure) {
-            pos = foundFigure.basePosition;
-          }
-
           const isAudioContextReady = await ensureAudioContextReady();
           if (isOver) return;
           if (isAudioContextReady && audioContextWrapper.audioContext) {
@@ -117,19 +109,14 @@ export const playVocal = (sentence: ISentence) => {
               );
               updateMaxAudioLevel(audioLevel);
 
-              performMouthAnimation({
-                audioLevel,
-                key,
-                animationItem,
-                pos,
-              });
+              performMouthAnimation(group, audioLevel);
             }, 50);
           } else {
             logger.warn('AudioContext is not ready, skip lip-sync analyzer for this vocal.');
           }
 
           const animationEndTime = Date.now() + 10000;
-          performBlinkAnimation({ key, animationItem, pos, animationEndTime });
+          performBlinkAnimation(group, animationEndTime);
 
           blinkEndTimer = setTimeout(() => {
             clearTimeout(audioContextWrapper.blinkTimerID);
@@ -153,14 +140,7 @@ export const playVocal = (sentence: ISentence) => {
         VocalControl.pause();
         VocalControl.onended = null;
       }
-      key = key ? key : `fig-${pos}`;
-      const animationItem = figureAssociatedAnimation.find((tid) => tid.targetId === key);
-      // Hand the mouth control back to the model motion/expression logic after the vocal ends
-      WebGAL.gameplay.pixiStage?.resetMouthY(key);
-      // Texture figures: restore the mouth texture to its natural closed state
-      if (animationItem) {
-        WebGAL.gameplay.pixiStage?.performMouthSyncAnimation(key, animationItem, 'closed', pos);
-      }
+      speech?.stop();
       clearTimeout(audioContextWrapper.blinkTimerID);
     },
     blockingNext: () => false,

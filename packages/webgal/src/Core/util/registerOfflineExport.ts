@@ -1,3 +1,4 @@
+import { resolveSpeechFigureIds } from '@/Core/gameScripts/vocal/speakers';
 import { offlineExportHost } from '@/Core/util/offlineExportHost';
 import { WebGAL } from '@/Core/WebGAL';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
@@ -15,6 +16,7 @@ offlineExportHost?.register({
   core: WebGAL,
   store: webgalStore,
   stageManager: stageStateManager,
+  resolveSpeechFigureIds: (target: string) => resolveSpeechFigureIds(target, stageStateManager.getViewStageState()),
   parseScene: sceneParser,
   nativeAuto: switchAuto,
   nativeStopAuto: stopAuto,

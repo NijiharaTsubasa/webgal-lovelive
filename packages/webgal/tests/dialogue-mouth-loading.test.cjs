@@ -5,8 +5,17 @@ const Module = require('node:module');
 const test = require('node:test');
 const ts = require('typescript');
 
+function loadScript(filename, mocks) {
+  const loaded = new Module(filename, module);
+  loaded.require = name => mocks[name] ?? require(name);
+  loaded._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020,
+  } }).outputText, filename);
+  return loaded;
+}
+
 function fixture(t, association = { figureId: 'actor', position: 'center' }) {
-  let calculation = { showName: '', figureAssociatedAnimation: [] };
+  let calculation = { showName: '', freeFigure: [], figureAssociatedAnimation: [] };
   let view = { ...calculation, currentDialogKey: 'old' };
   const writes = [], frames = new Map();
   let sequence = 0;
@@ -29,16 +38,13 @@ function fixture(t, association = { figureId: 'actor', position: 'center' }) {
     '@/store/userDataInterface': { voiceOption: { no: 0 }, textSize: {} },
     '@/Core/WebGAL': { WebGAL: { flowchartManager: { requestUnlockCurrentScene() {} },
       events: { textSettle: { emit() {} } }, gameplay: { performController: { unmountPerform() {} },
-        pixiStage: { setModelMouthY: (...args) => writes.push(args), resetMouthY: key => writes.push(['reset', key]) } } } },
+        pixiStage: { performMouthSyncAnimation() {}, setModelMouthY: (...args) => writes.push(args), resetMouthY: key => writes.push(['reset', key]) } } } },
     '@/Stage/TextBox/TextBox': { compileSentence: text => [text] },
     '@/Core/Modules/stage/stageStateManager': { stageStateManager: stage },
   };
   const filename = path.resolve(__dirname, '../src/Core/gameScripts/say.ts');
-  const loaded = new Module(filename, module);
-  loaded.require = name => mocks[name] ?? require(name);
-  loaded._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020,
-  } }).outputText, filename);
+  mocks['./vocal/speakers'] = loadScript(path.resolve(__dirname, '../src/Core/gameScripts/vocal/speakers.ts'), mocks).exports;
+  const loaded = loadScript(filename, mocks);
   return { say: () => loaded.exports.say({ content: 'Next dialogue', args: [] }), writes, frames,
     state: () => calculation,
     frame: () => { now += 100; const [id, callback] = [...frames.entries()][0]; frames.delete(id); callback(); },
@@ -103,11 +109,8 @@ test('cancelled audio initialization cannot later start voice, mouth or blink ca
       resetMaxAudioLevel() {}, performBlinkAnimation: () => calls.push('blink'), performMouthAnimation: () => calls.push('mouth') },
   };
   const filename = path.resolve(__dirname, '../src/Core/gameScripts/vocal/index.ts');
-  const loaded = new Module(filename, module);
-  loaded.require = name => mocks[name] ?? require(name);
-  loaded._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020,
-  } }).outputText, filename);
+  mocks['./speakers'] = loadScript(path.resolve(__dirname, '../src/Core/gameScripts/vocal/speakers.ts'), mocks).exports;
+  const loaded = loadScript(filename, mocks);
   const perform = loaded.exports.playVocal({ args: [] });
   assert.equal(timers.size, 0, 'voice preparation must not schedule playback before commit');
   perform.startFunction();
@@ -116,4 +119,44 @@ test('cancelled audio initialization cannot later start voice, mouth or blink ca
   resolveReady(false); await pending;
   assert.deepEqual(calls, []);
   assert.equal(timers.size, 0);
+});
+
+test('one dialogue animates each present speaker once and releases both on stop', t => {
+  const f = fixture(t, { figureId: 'a+absent+b+a', position: '' });
+  f.state().figureAssociatedAnimation = [{ targetId: 'a' }, { targetId: 'b' }];
+  const perform = f.say();
+  f.commit(); perform.startFunction(); f.frame();
+  assert.deepEqual(f.writes.slice(-2).map(([id]) => id), ['a', 'b']);
+  assert.equal(f.writes.at(-1)[1], f.writes.at(-2)[1]);
+  perform.stopFunction();
+  assert.deepEqual(f.writes.slice(-2), [['reset', 'a'], ['reset', 'b']]);
+});
+
+test('a mounted literal ID containing + takes precedence over a speaker group', t => {
+  const f = fixture(t, { figureId: 'a+b', position: '' });
+  f.state().freeFigure = [{ key: 'a+b', name: 'pair.png' }];
+  const perform = f.say();
+  f.commit(); perform.startFunction(); f.frame();
+  assert.equal(f.writes.at(-1)[0], 'a+b');
+  perform.stopFunction();
+});
+
+test('a voice finishing after another line only releases speakers it still owns', () => {
+  const writes = [];
+  const pixiStage = {
+    setModelMouthY: (key, value) => writes.push([key, value]),
+    resetMouthY: key => writes.push([key, null]),
+    performMouthSyncAnimation() {},
+  };
+  const { beginSpeech } = loadScript(path.resolve(__dirname, '../src/Core/gameScripts/vocal/speakers.ts'), {
+    '@/Core/WebGAL': { WebGAL: { gameplay: { pixiStage } } },
+  }).exports;
+  const state = { freeFigure: [], figureAssociatedAnimation: [{ targetId: 'a' }, { targetId: 'b' }] };
+  const voice = beginSpeech('a+b', state, 'center');
+  const next = beginSpeech('b', state, 'center');
+  voice.mouth(80, 'open');
+  next.mouth(60, 'closed');
+  voice.stop();
+  next.stop();
+  assert.deepEqual(writes, [['a', 80], ['b', 60], ['a', null], ['b', null]]);
 });

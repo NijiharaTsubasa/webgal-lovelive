@@ -1,4 +1,4 @@
-import { WebGAL } from '@/Core/WebGAL';
+import type { Speech } from './speakers';
 
 interface IAudioContextWrapper {
   audioContext: AudioContext | null;
@@ -57,20 +57,15 @@ export const updateMaxAudioLevel = (audioLevel: number) => {
   audioContextWrapper.maxAudioLevel = Math.max(audioLevel, audioContextWrapper.maxAudioLevel * 0.985, 15);
 };
 
-export const performBlinkAnimation = (params: {
-  key: string;
-  animationItem: any;
-  pos: string;
-  animationEndTime: number;
-}) => {
+export const performBlinkAnimation = (speech: Speech, animationEndTime: number) => {
   let isBlinking = false;
 
   function blink() {
-    if (isBlinking || (params.animationEndTime && Date.now() > params.animationEndTime)) return;
+    if (isBlinking || (animationEndTime && Date.now() > animationEndTime)) return;
     isBlinking = true;
-    WebGAL.gameplay.pixiStage?.performBlinkAnimation(params.key, params.animationItem, 'closed', params.pos);
+    speech.blink('closed');
     audioContextWrapper.blinkTimerID = setTimeout(() => {
-      WebGAL.gameplay.pixiStage?.performBlinkAnimation(params.key, params.animationItem, 'open', params.pos);
+      speech.blink('open');
       isBlinking = false;
       const nextBlinkTime = Math.random() * 300 + 3500;
       audioContextWrapper.blinkTimerID = setTimeout(blink, nextBlinkTime);
@@ -98,14 +93,7 @@ export const getAudioLevel = (
 // Below this level the vocal is treated as silence
 const NOISE_GATE = 4;
 
-export const performMouthAnimation = (params: {
-  audioLevel: number;
-  key: string;
-  animationItem: any;
-  pos: string;
-}) => {
-  const { audioLevel, key, animationItem, pos } = params;
-
+export const performMouthAnimation = (speech: Speech, audioLevel: number) => {
   // Normalize with the dynamic peak (AGC) so quiet and loud voices both animate well.
   // Silence is gated so the mouth stays closed.
   const maxLevel = Math.max(audioContextWrapper.maxAudioLevel, 1);
@@ -120,7 +108,6 @@ export const performMouthAnimation = (params: {
 
   // Map to the 50-100 scale setModelMouthY expects, so the Live2D mouth param is continuous.
   const mouthAudioLevel = 50 + mouthValue * 50;
-  WebGAL.gameplay.pixiStage?.setModelMouthY(key, mouthAudioLevel);
 
   let mouthState;
   if (mouthValue > 0.75) {
@@ -130,7 +117,5 @@ export const performMouthAnimation = (params: {
   } else {
     mouthState = 'closed';
   }
-  if (animationItem !== undefined) {
-    WebGAL.gameplay.pixiStage?.performMouthSyncAnimation(key, animationItem, mouthState, pos);
-  }
+  speech.mouth(mouthAudioLevel, mouthState);
 };

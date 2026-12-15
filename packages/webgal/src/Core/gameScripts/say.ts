@@ -1,3 +1,4 @@
+import { beginSpeech, type Speech } from './vocal/speakers';
 import { ISentence } from '@/Core/controller/scene/sceneInterface';
 import { IPerform } from '@/Core/Modules/perform/performInterface';
 import { playVocal } from './vocal';
@@ -74,12 +75,7 @@ const getMouthState = (mouthValue: number): MouthState => {
  * 应用口部动画
  * @param params 动画参数
  */
-const applyMouthAnimation = (params: { targetKey: string; audioLevel: number; animationItem: any; pos: string }) => {
-  const { targetKey, audioLevel, animationItem, pos } = params;
-
-  // 应用口部动画 - 直接调用底层函数，避免插值延迟
-  WebGAL.gameplay.pixiStage?.setModelMouthY(targetKey, audioLevel);
-
+const applyMouthAnimation = (speech: Speech, audioLevel: number) => {
   // 计算口部开合值 (0-1)
   const mouthValue =
     (audioLevel - MOUTH_ANIMATION_CONFIG.audioLevelMapping.min) /
@@ -88,10 +84,7 @@ const applyMouthAnimation = (params: { targetKey: string; audioLevel: number; an
   // 确定口部状态
   const mouthState = getMouthState(mouthValue);
 
-  // 应用口部同步动画
-  if (animationItem !== undefined) {
-    WebGAL.gameplay.pixiStage?.performMouthSyncAnimation(targetKey, animationItem, mouthState, pos);
-  }
+  speech.mouth(audioLevel, mouthState);
 };
 
 /**
@@ -214,10 +207,11 @@ export const say = (sentence: ISentence): IPerform => {
   const performSimulateVocalDelay = 0;
   const pos = getFigurePositionFromArgs(sentence);
 
-  let key = getStringArgByKey(sentence, 'figureId') ?? '';
+  const key = getStringArgByKey(sentence, 'figureId') ?? '';
   stageStateManager.setStage('dialogueFigure', key || (pos ? `fig-${pos}` : ''));
 
   // 口部动画状态和ID
+  let speech: Speech | undefined;
   let mouthAnimationState: MouthAnimationState | undefined;
   let performSimulateVocalAnimationId: number | null = null;
 
@@ -228,16 +222,11 @@ export const say = (sentence: ISentence): IPerform => {
       return;
     }
     // 如果 mouthAnimationState 未初始化，直接返回
-    if (!mouthAnimationState) {
+    if (!mouthAnimationState || !speech) {
       return;
     }
 
     const currentTime = Date.now();
-    const currentStageState = stageStateManager.getViewStageState();
-    const figureAssociatedAnimation = currentStageState.figureAssociatedAnimation;
-    const animationItem = figureAssociatedAnimation.find((tid) => tid.targetId === key);
-    const targetKey = key ? key : `fig-${pos}`;
-
     // 帧率控制：检查是否需要跳过这一帧
     if (currentTime - mouthAnimationState.lastFrameTime < MOUTH_ANIMATION_CONFIG.frameRate) {
       // 如果距离上一帧时间太短，跳过这一帧
@@ -257,12 +246,7 @@ export const say = (sentence: ISentence): IPerform => {
         mouthAnimationState.currentCycleDuration = generateRandomCycleDuration();
       } else {
         // 仍在停顿中，保持口部闭合
-        applyMouthAnimation({
-          targetKey,
-          audioLevel: MOUTH_ANIMATION_CONFIG.audioLevelMapping.min,
-          animationItem,
-          pos,
-        });
+        applyMouthAnimation(speech, MOUTH_ANIMATION_CONFIG.audioLevelMapping.min);
         performSimulateVocalAnimationId = requestAnimationFrame(() => performSimulateVocal());
         return;
       }
@@ -280,12 +264,7 @@ export const say = (sentence: ISentence): IPerform => {
         mouthAnimationState.cycleStartTime = currentTime;
       } else {
         // 仍在停留中，保持口部开到最大
-        applyMouthAnimation({
-          targetKey,
-          audioLevel: MOUTH_ANIMATION_CONFIG.audioLevelMapping.max,
-          animationItem,
-          pos,
-        });
+        applyMouthAnimation(speech, MOUTH_ANIMATION_CONFIG.audioLevelMapping.max);
 
         performSimulateVocalAnimationId = requestAnimationFrame(() => performSimulateVocal());
         return;
@@ -335,12 +314,7 @@ export const say = (sentence: ISentence): IPerform => {
     }
 
     // 应用口部动画
-    applyMouthAnimation({
-      targetKey,
-      audioLevel,
-      animationItem,
-      pos,
-    });
+    applyMouthAnimation(speech, audioLevel);
 
     // 安排下一帧动画
     performSimulateVocalAnimationId = requestAnimationFrame(() => performSimulateVocal());
@@ -364,6 +338,7 @@ export const say = (sentence: ISentence): IPerform => {
     isHoldOn: false,
     startFunction: () => {
       if (!vocal && (key || pos)) {
+        speech = beginSpeech(key || `fig-${pos}`, stageStateManager.getViewStageState(), pos);
         mouthAnimationState = initializeMouthAnimationState(Date.now());
         performSimulateVocal();
       }
@@ -374,9 +349,7 @@ export const say = (sentence: ISentence): IPerform => {
         cancelAnimationFrame(performSimulateVocalAnimationId);
         performSimulateVocalAnimationId = null;
       }
-      if (mouthAnimationState && stageStateManager.getViewStageState().currentDialogKey === dialogKey) {
-        WebGAL.gameplay.pixiStage?.resetMouthY(key || `fig-${pos}`);
-      }
+      speech?.stop(stageStateManager.getViewStageState().currentDialogKey === dialogKey);
     },
     blockingNext: () => false,
     blockingAuto: () => true,

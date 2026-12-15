@@ -358,12 +358,9 @@ export default class PixiStage {
     mouthState: string,
     presetPosition: string,
   ) {
-    const currentFigure = this.getStageObjByKey(key)?.pixiContainer as WebGALPixiContainer;
-
-    if (!currentFigure) {
-      return;
-    }
-
+    const target = this.getStageObjByKey(key);
+    if (!target?.pixiContainer || target.sourceType === 'live2d' || target.sourceType === 'gltf') return;
+    const currentFigure = target.pixiContainer;
     const mouthTextureUrls: any = {
       open: targetAnimation.mouthAnimation.open,
       half_open: targetAnimation.mouthAnimation.halfOpen,
@@ -371,8 +368,10 @@ export default class PixiStage {
     };
 
     // Load mouth texture (reuse if already loaded)
-    this.loadAsset(mouthTextureUrls[mouthState], () => {
-      const texture = this.assetLoader.resources[mouthTextureUrls[mouthState]].texture;
+    const url = mouthTextureUrls[mouthState];
+    if (!url || url.endsWith('/')) return;
+    this.loadAsset(url, () => {
+      const texture = this.assetLoader.resources[url]?.texture;
       const sprite = currentFigure?.children?.[0] as PIXI.Sprite;
       if (!texture || !sprite) {
         return;
@@ -389,19 +388,19 @@ export default class PixiStage {
     blinkState: string,
     presetPosition: string,
   ) {
-    const currentFigure = this.getStageObjByKey(key)?.pixiContainer as WebGALPixiContainer;
-
-    if (!currentFigure) {
-      return;
-    }
+    const target = this.getStageObjByKey(key);
+    if (!target?.pixiContainer || target.sourceType === 'live2d' || target.sourceType === 'gltf') return;
+    const currentFigure = target.pixiContainer;
     const blinkTextureUrls: any = {
       open: targetAnimation.blinkAnimation.open,
       closed: targetAnimation.blinkAnimation.close,
     };
 
     // Load eye texture (reuse if already loaded)
-    this.loadAsset(blinkTextureUrls[blinkState], () => {
-      const texture = this.assetLoader.resources[blinkTextureUrls[blinkState]].texture;
+    const url = blinkTextureUrls[blinkState];
+    if (!url || url.endsWith('/')) return;
+    this.loadAsset(url, () => {
+      const texture = this.assetLoader.resources[url]?.texture;
       const sprite = currentFigure?.children?.[0] as PIXI.Sprite;
       if (!texture || !sprite) {
         return;
