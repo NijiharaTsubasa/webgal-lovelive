@@ -1,6 +1,7 @@
 import {
   cameraClone,
   cameraGeometry,
+  normalizeCameraConfig,
   cameraObjectPose,
   cameraPoseGeometry,
   cameraSameGeometry,
@@ -176,13 +177,24 @@ export function isOrdinaryCameraPlayback(): boolean {
 }
 
 /** Historical preview needs preceding assets to compute focus and slot anchors. */
-export async function prepareCameraStageForPreview(isLatest: () => boolean) {
+export async function prepareCameraStageForPreview(isLatest: () => boolean, content?: string) {
   if (offlineExportHost?.shouldRenderGltfFrames?.() === false) return;
   const state: IStageState = stageStateManager.getCalculationStageState();
-  // The local glTF renderer mounts sprites from prepared character leases.
-  await prepareStageCharacters(state, new AbortController().signal);
-  if (!isLatest()) return;
-  stageStateManager.commit({ skipAnimation: true });
+  if (offlineExportHost) {
+    // A stage-only shot uses the logical stage transform. Object tracks and
+    // figure focus also need the fitted sprite bounds, but never its pixels.
+    try {
+      const config = normalizeCameraConfig(content);
+      if (config.scope === 'stage' && !config.restoreAll &&
+          config.points.every(point => point.focus !== 'figure' && !Object.keys(point.objects ?? {}).length)) return;
+    } catch {
+      // The executor can still substitute variables before running setCamera.
+    }
+  } else {
+    await prepareStageCharacters(state, new AbortController().signal);
+    if (!isLatest()) return;
+  }
+  stageStateManager.commit({ skipAnimation: true, gltfLayoutOnly: Boolean(offlineExportHost) });
   const stage = WebGAL.gameplay.pixiStage;
   if (!stage) return;
   const targets = readCameraStage(state, stage).objects.filter((object) => object.kind !== 'stage').map((object) => object.target);

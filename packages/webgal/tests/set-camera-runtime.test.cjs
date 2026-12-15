@@ -5,7 +5,7 @@ const Module = require('node:module');
 const test = require('node:test');
 const ts = require('typescript');
 
-function fixture({ offlinePlanning = false } = {}) {
+function fixture({ offlinePlanning = false, offlineRender = false } = {}) {
   const src = path.resolve(__dirname, '../src');
   const parserCamera = path.resolve(__dirname, '../../parser/src/camera.ts');
   const state = { bgName: 'room.png', freeFigure: [], effects: [], GameVar: {}, live2dMotion: [], PerformList: [] };
@@ -58,7 +58,7 @@ function fixture({ offlinePlanning = false } = {}) {
     removePerformByName(name) { state.PerformList = state.PerformList.filter(({ id }) => id !== name); },
     removeAllPerform() { state.PerformList = []; },
     applyCommittedPixiEffects() {},
-    commit() {},
+    commit(options) { if (offlineRender) log.push(options); },
   };
   const entry = { cameraEntry: [] };
   const controller = {
@@ -74,7 +74,7 @@ function fixture({ offlinePlanning = false } = {}) {
       isCharacterLoadingBusy: () => false,
       prepareStageCharacters: async () => { log.push('prepare'); },
     },
-    '@/Core/util/offlineExportHost': { offlineExportHost: offlinePlanning ? { shouldRenderGltfFrames: () => false } : undefined },
+    '@/Core/util/offlineExportHost': { offlineExportHost: offlinePlanning || offlineRender ? { shouldRenderGltfFrames: () => !offlinePlanning } : undefined },
     '@/Core/controller/gamePlay/nextSentence': { continueSentence: (keep = false) => log.push({ continue: keep }) },
     '@/Core/controller/gamePlay/runScript': { runScript: (sentence) => log.push(sentence) },
     '@/Core/controller/gamePlay/stopAllPerform': {},
@@ -244,6 +244,25 @@ test('capture and restore keep a selected 2D portrait’s baseline and all appea
   assert.deepEqual({ x: portrait.x, y: portrait.y, scale: portrait.scale }, { ...original.position, scale: original.scale });
   assert.deepEqual(JSON.parse(f.state.GameVar.__WEBGAL_CAMERA).entries, []);
   assert.equal(f.background.x, 0);
+});
+
+test('offline prefix skips stage-only mounts and measures figure shots without preparing actors', async () => {
+  const f = fixture({ offlineRender: true });
+  f.state.freeFigure = [actor];
+  f.object(actor.key, actor.name, { x: 250, y: 250 }, actorBounds);
+  const prepare = options => f.cameraStage.prepareCameraStageForPreview(() => true, f.sentence(config(options)).content);
+  await prepare({});
+  await prepare({ action: 'restore' });
+  assert.deepEqual(f.log, []);
+  await prepare({ points: [actorFocus] });
+  await prepare({ scope: 'objects', targets: { background: false, figures: [actor.key] } });
+  assert.deepEqual(f.log, Array(2).fill({ skipAnimation: true, gltfLayoutOnly: true }));
+});
+
+test('editor camera preview still prepares the real stage', async () => {
+  const f = fixture();
+  await f.cameraStage.prepareCameraStageForPreview(() => true, f.sentence(config()).content);
+  assert.deepEqual(f.log, ['prepare']);
 });
 
 test('offline timing uses the camera path duration without waiting for figure geometry', async () => {

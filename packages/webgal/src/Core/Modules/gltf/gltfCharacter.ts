@@ -12,6 +12,10 @@ export function isGltfCharacterUrl(url: string): boolean {
   return new URL(url, document.baseURI).pathname.endsWith('/config.json');
 }
 
+export function gltfCanvasSize(width: number, height: number) {
+  return { width: Math.min(width, Math.round(height * 0.75)), height };
+}
+
 export async function characterOptions(url: string, width: number, height: number) {
   const globals = globalThis as typeof globalThis & { live2dPromise?: Promise<unknown> };
   if (globals.live2dPromise) await globals.live2dPromise;
@@ -31,8 +35,7 @@ export async function characterOptions(url: string, width: number, height: numbe
     // A full-stage transparent canvas makes the existing left/right figure
     // placement converge on the center. Keep a portrait footprint, shared by
     // preload and display so the warmed instance is reusable.
-    width: Math.min(width, Math.round(height * 0.75)),
-    height,
+    ...gltfCanvasSize(width, height),
     // Match the native portrait's head-to-hip composition, not a full-body thumbnail.
     framing: {
       // Ruby's fairy proportions need a higher crop, shared by her costumes.

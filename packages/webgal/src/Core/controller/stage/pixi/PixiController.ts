@@ -23,7 +23,7 @@ import { GifResource } from './GifResource';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
 import { queryStageObjectReferenceBox, type QueryTargetReferenceBoxResult } from './referenceBox';
 import { assignPixiTransform } from './stageEffectTransform';
-import { createGltfCharacter, type GltfCharacterRuntime } from '@/Core/Modules/gltf/gltfCharacter';
+import { createGltfCharacter, gltfCanvasSize, type GltfCharacterRuntime } from '@/Core/Modules/gltf/gltfCharacter';
 import { takePreparedGltfCharacter } from '@/Core/Modules/gltf/gltfSceneResidency';
 import { GltfCharacterSprite } from './GltfCharacterSprite';
 import { webgalStore } from '@/store/store';
@@ -58,6 +58,7 @@ export interface IStageObject {
   sourceExt: string;
   sourceType: 'img' | 'live2d' | 'spine' | 'gltf' | 'gif' | 'video' | 'stage';
   gltfRuntime?: GltfCharacterRuntime;
+  gltfLayoutOnly?: boolean;
   disposeGltf?: () => void;
   spineAnimation?: string;
   /** 创建这个立绘时用的身份，见 syncPixiStageState 的 getFigureIdentity */
@@ -649,7 +650,7 @@ export default class PixiStage {
     }
   }
 
-  public addGltfFigure(key: string, url: string, presetPosition: IFigurePosition = 'center') {
+  public addGltfFigure(key: string, url: string, presetPosition: IFigurePosition = 'center', gltfLayoutOnly = false) {
     this.removeStageObjectByKey(key);
     const container = new WebGALPixiContainer();
     this.applyFigureMetadata(container, key);
@@ -659,11 +660,35 @@ export default class PixiStage {
       sourceUrl: url,
       sourceExt: 'json',
       sourceType: 'gltf',
+      gltfLayoutOnly,
       pixiContainer: container,
     };
     this.figureContainer.addChild(container);
     this.figureObjects.push(object);
     const bounds = stageStateManager.getViewStageState().live2dMotion.find((item) => item.target === key)?.overrideBounds;
+    const layoutSprite = (sprite: GltfCharacterSprite) => {
+      this.setContainerInitialPosition({
+        container,
+        childContainer: sprite,
+        originalWidth: sprite.width,
+        originalHeight: sprite.height,
+        position: presetPosition,
+        isLive2DFigure: true,
+        overrideBounds: bounds,
+      });
+      if (!['left', 'right', 'center'].includes(presetPosition)) {
+        container.setBaseX(sprite.getBaseX(presetPosition, this.stageWidth));
+      }
+    };
+    if (gltfLayoutOnly) {
+      // Match the real canvas footprint without creating a renderer or loading a model.
+      const { width, height } = gltfCanvasSize(this.stageWidth, this.stageHeight);
+      const placeholder = PIXI.Texture.EMPTY.clone();
+      placeholder.orig = new PIXI.Rectangle(0, 0, width, height);
+      object.disposeGltf = () => placeholder.destroy(false);
+      layoutSprite(new GltfCharacterSprite(placeholder, bounds));
+      return;
+    }
     let disposed = false;
     let texture: PIXI.Texture | undefined;
     let runtime: GltfCharacterRuntime | undefined;
@@ -735,18 +760,7 @@ export default class PixiStage {
         texture = new PIXI.Texture(new PIXI.BaseTexture(loaded.canvas));
         const sprite = new GltfCharacterSprite(texture, bounds);
         windForFrame = this.stageMotion.wind.bindCharacter(key, sprite);
-        this.setContainerInitialPosition({
-          container,
-          childContainer: sprite,
-          originalWidth: sprite.width,
-          originalHeight: sprite.height,
-          position: presetPosition,
-          isLive2DFigure: true,
-          overrideBounds: bounds,
-        });
-        if (!['left', 'right', 'center'].includes(presetPosition)) {
-          container.setBaseX(sprite.getBaseX(presetPosition, this.stageWidth));
-        }
+        layoutSprite(sprite);
         texture.baseTexture.update();
         app?.ticker.add(tick);
         this.notifyTargetReferenceBoxChanged(object.key);

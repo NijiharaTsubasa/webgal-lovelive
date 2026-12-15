@@ -167,7 +167,7 @@ export async function runFastPreview(
       const prevSceneName = WebGAL.sceneManager.sceneData.currentScene.sceneName;
       const assetWaitStarted = performance.now();
       if (needsCameraGeometry && isCameraAt(prevSentenceId)) {
-        await prepareCameraStageForPreview(isLatest);
+        await prepareCameraStageForPreview(isLatest, WebGAL.sceneManager.sceneData.currentScene.sentenceList[prevSentenceId].content);
       }
       if (isOrdinaryCameraPlayback()) {
         const limit = options.stopBeforeTarget && prevSceneName === currentSceneName ? targetSentenceId : Infinity;

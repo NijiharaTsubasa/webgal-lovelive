@@ -26,6 +26,7 @@ export interface IStageCommitOptions {
   applyPixiEffects?: boolean;
   notifyReact?: boolean;
   skipAnimation?: boolean;
+  gltfLayoutOnly?: boolean;
 }
 
 export interface IResolvedStageCommitOptions {
@@ -33,6 +34,7 @@ export interface IResolvedStageCommitOptions {
   applyPixiEffects: boolean;
   notifyReact: boolean;
   skipAnimation: boolean;
+  gltfLayoutOnly?: boolean;
 }
 
 type StageCommitHandler = (stageState: IStageState, options: IResolvedStageCommitOptions) => void;
@@ -372,6 +374,7 @@ export class StageStateManager {
       applyPixiEffects: options.applyPixiEffects ?? true,
       notifyReact: options.notifyReact ?? true,
       skipAnimation: options.skipAnimation ?? false,
+      gltfLayoutOnly: options.gltfLayoutOnly,
     };
     this.viewStageState = cloneDeep(this.calculationStageState);
     this.commitHandler?.(this.viewStageState, resolvedOptions);

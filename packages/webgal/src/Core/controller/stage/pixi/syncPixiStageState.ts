@@ -26,6 +26,7 @@ interface ISyncFigureSlotPayload {
   /** Live2D 自定义绘制范围，与位置一样只在创建时落地 */
   bounds?: [number, number, number, number];
   skipAnimation: boolean;
+  gltfLayoutOnly?: boolean;
 }
 
 /**
@@ -56,7 +57,7 @@ export function syncPixiStageState(stageState: IStageState, options: IResolvedSt
   if (options.syncPixiStage) {
     if (!options.skipAnimation) captureCameraCutExitPose(stageState.bgName);
     syncBg(stageState, options.skipAnimation);
-    syncFigures(stageState, options.skipAnimation);
+    syncFigures(stageState, options.skipAnimation, options.gltfLayoutOnly);
     syncLive2d(stageState);
     syncFigureMetaData(stageState);
   }
@@ -118,7 +119,7 @@ function syncBg(stageState: IStageState, skipAnimation: boolean) {
   setEbg(bgName, exitDuration, 'cubic-bezier(0.5, 0, 0.75, 0)');
 }
 
-function syncFigures(stageState: IStageState, skipAnimation: boolean) {
+function syncFigures(stageState: IStageState, skipAnimation: boolean, gltfLayoutOnly = false) {
   const activeKeys = new Set([...FIGURE_POSITIONS.map(position => `fig-${position}`), ...stageState.freeFigure.map(fig => fig.key)]);
   for (const key of pendingFigures.keys()) if (!activeKeys.has(key)) pendingFigures.delete(key);
   const getBounds = (key: string) => stageState.live2dMotion.find((motion) => motion.target === key)?.overrideBounds;
@@ -130,6 +131,7 @@ function syncFigures(stageState: IStageState, skipAnimation: boolean) {
       sourceUrl: stageState[figureStateKeyByPosition[position]],
       position,
       bounds: getBounds(key),
+      gltfLayoutOnly,
       skipAnimation,
     });
   }
@@ -140,6 +142,7 @@ function syncFigures(stageState: IStageState, skipAnimation: boolean) {
       sourceUrl: fig.name,
       position: fig.basePosition,
       bounds: getBounds(fig.key),
+      gltfLayoutOnly,
       skipAnimation,
     });
   }
@@ -168,7 +171,7 @@ function syncFigureSlot(payload: ISyncFigureSlotPayload) {
   // 旧存档中可能没有新增位置的字段，这里同时容错 undefined
   if (sourceUrl) {
     const identity = getFigureIdentity(payload);
-    if (currentFigure?.figureIdentity === identity
+    if (currentFigure?.figureIdentity === identity && (!currentFigure.gltfLayoutOnly || payload.gltfLayoutOnly)
       && !hasPreparedGltfCharacter(key, sourceUrl, position, normalizeFigureBounds(payload.bounds))) return;
     if (pendingFigures.get(key)?.identity === identity) return;
     pendingFigures.delete(key);
@@ -188,7 +191,7 @@ function syncFigureSlot(payload: ISyncFigureSlotPayload) {
       void resolveFigureConfig(sourceUrl).then(resolved => {
         if (pendingFigures.get(key)?.token !== token || WebGAL.gameplay.pixiStage !== pixiStage) return;
         pendingFigures.delete(key);
-        if (resolved.gltf) pixiStage.addGltfFigure(key, resolved.url, position);
+        if (resolved.gltf) pixiStage.addGltfFigure(key, resolved.url, position, payload.gltfLayoutOnly);
         else addFigure(key, resolved.url, position, false);
         const created = pixiStage.getStageObjByKey(key);
         if (created) created.figureIdentity = identity;
@@ -283,7 +286,7 @@ function removeFig(figObj: IStageObject, enterTikerKey: string, skipAnimation: b
   // 只有真正决定让它退场时才打标记，标记与下面的改名同属一步，不会留给复用中的立绘
   figObj.isExiting = true;
   pixiStage.removeAnimation(enterTikerKey);
-  if (skipAnimation || WebGAL.gameplay.skipAnimation) {
+  if (figObj.gltfLayoutOnly || skipAnimation || WebGAL.gameplay.skipAnimation) {
     logger.debug('快速模式，立刻关闭立绘');
     pixiStage.removeStageObjectByKey(figObj.key);
     return;
