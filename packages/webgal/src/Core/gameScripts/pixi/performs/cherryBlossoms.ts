@@ -2,6 +2,7 @@
 import * as PIXI from 'pixi.js';
 import { registerPerform } from '@/Core/util/pixiPerformManager/pixiPerformManager';
 import { WebGAL } from '@/Core/WebGAL';
+import type { PixiEffectOptions } from '../effectOptions';
 // import { SCREEN_CONSTANTS } from '@/Core/util/constants';
 import cherryBlossomsTextureUrl from '@/assets/tex/cherryBlossoms.webp';
 
@@ -22,7 +23,17 @@ const pixiCherryBlossoms = (
   maxNumber: number, // 最大数量
   scale: number, // 缩放
   angle: number, // 角度
+  total: number,
+  options?: PixiEffectOptions,
 ) => {
+  if (options?.preview) tickerKey += ':preview';
+  if (options) {
+    const count = Math.round(total * options.density);
+    const near = Math.ceil(count * (options.front ?? (total === 3000 ? 1 / 3 : 0.25)));
+    maxNumber = containerType === 'foreground' ? near : count - near;
+    scale *= options.size;
+    angle += options.angle;
+  }
   const pixiStage = WebGAL.gameplay.pixiStage!;
 
   const effectsContainer =
@@ -31,7 +42,8 @@ const pixiCherryBlossoms = (
   const screenWidth = WebGAL.stageWidth;
   const screenHeight = WebGAL.stageHeight;
 
-  const container = new PIXI.Container();
+  const container: PIXI.Container & { bfResize?: (width: number, height: number, size: number) => void } =
+    new PIXI.Container();
 
   container.angle = angle;
 
@@ -39,8 +51,8 @@ const pixiCherryBlossoms = (
   const absCos = Math.abs(Math.cos(angleInRadians));
   const absSin = Math.abs(Math.sin(angleInRadians));
 
-  const stageWidth = screenWidth * absCos + screenHeight * absSin;
-  const stageHeight = screenWidth * absSin + screenHeight * absCos;
+  let stageWidth = screenWidth * absCos + screenHeight * absSin;
+  let stageHeight = screenWidth * absSin + screenHeight * absCos;
 
   container.width = stageWidth;
   container.height = stageHeight;
@@ -49,7 +61,10 @@ const pixiCherryBlossoms = (
 
   effectsContainer.addChild(container);
 
-  const particleContainer = new PIXI.ParticleContainer(maxNumber, {
+  let elapsed = 0;
+  if (options) container.alpha = options.alpha(0, 0);
+
+  const particleContainer = new PIXI.ParticleContainer(maxNumber || 1, {
     scale: true,
     position: true,
     rotation: true,
@@ -68,6 +83,7 @@ const pixiCherryBlossoms = (
     const scalePhase = Math.random() * Math.PI * 2;
 
     const sakura = PIXI.Sprite.from(texture) as SakuraSprite;
+    if (options?.tint != null) sakura.tint = options.tint;
 
     sakura.anchor.set(0.5);
     sakura.x = Math.random() * stageWidth;
@@ -83,8 +99,25 @@ const pixiCherryBlossoms = (
     particleContainer.addChild(sakura);
   }
 
+  if (options?.preview) {
+    container.bfResize = (width, height, size) => {
+      stageWidth = width;
+      stageHeight = height;
+      scale *= size;
+    };
+  }
+
   function tickerFn(delta: number): void {
-    const currentTime = Date.now() / 1000;
+    if (options) {
+      elapsed += delta / 60;
+      container.alpha = options.alpha(elapsed * 1000, 0);
+      delta *= options.speed;
+    }
+    const currentTime = options?.time
+      ? options.time()
+      : options && options.speed !== 1
+      ? elapsed * options.speed
+      : Date.now() / 1000;
 
     for (const sakura of sakuras) {
       const horizontalMovement = Math.sin(currentTime + sakura.positionPhase) * horizontal;
@@ -130,6 +163,8 @@ const pixiCherryBlossoms = (
 };
 
 registerPerform('cherryBlossoms', {
-  fg: () => pixiCherryBlossoms('cherry-blossoms-foreground-ticker', 'foreground', 2, 3, 100, 0.05, 0),
-  bg: () => pixiCherryBlossoms('cherry-blossoms-background-ticker', 'background', 1, 2, 300, 0.025, 0),
+  fg: (options) =>
+    pixiCherryBlossoms('cherry-blossoms-foreground-ticker', 'foreground', 2, 3, 100, 0.05, 0, 400, options),
+  bg: (options) =>
+    pixiCherryBlossoms('cherry-blossoms-background-ticker', 'background', 1, 2, 300, 0.025, 0, 400, options),
 });

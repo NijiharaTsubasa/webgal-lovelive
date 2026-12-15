@@ -2,6 +2,7 @@
 import * as PIXI from 'pixi.js';
 import { registerPerform } from '@/Core/util/pixiPerformManager/pixiPerformManager';
 import { WebGAL } from '@/Core/WebGAL';
+import type { PixiEffectOptions } from '../effectOptions';
 // import { SCREEN_CONSTANTS } from '@/Core/util/constants';
 import rainTextureUrl from '@/assets/tex/rain.png';
 
@@ -19,7 +20,17 @@ const pixiRain = (
   maxNumber: number, // 最大数量
   scale: number, // 大小
   angle: number, // 角度
+  total: number,
+  options?: PixiEffectOptions,
 ) => {
+  if (options?.preview) tickerKey += ':preview';
+  if (options) {
+    const count = Math.round(total * options.density);
+    const near = Math.ceil(count * (options.front ?? (total === 3000 ? 1 / 3 : 0.25)));
+    maxNumber = containerType === 'foreground' ? near : count - near;
+    scale *= options.size;
+    angle += options.angle;
+  }
   const pixiStage = WebGAL.gameplay.pixiStage!;
   const app = pixiStage.currentApp!;
 
@@ -29,7 +40,8 @@ const pixiRain = (
   const screenWidth = WebGAL.stageWidth;
   const screenHeight = WebGAL.stageHeight;
 
-  const container = new PIXI.Container();
+  const container: PIXI.Container & { bfResize?: (width: number, height: number, size: number) => void } =
+    new PIXI.Container();
 
   container.angle = angle;
 
@@ -37,8 +49,8 @@ const pixiRain = (
   const absCos = Math.abs(Math.cos(angleInRadians));
   const absSin = Math.abs(Math.sin(angleInRadians));
 
-  const stageWidth = screenWidth * absCos + screenHeight * absSin;
-  const stageHeight = screenWidth * absSin + screenHeight * absCos;
+  let stageWidth = screenWidth * absCos + screenHeight * absSin;
+  let stageHeight = screenWidth * absSin + screenHeight * absCos;
 
   container.width = stageWidth;
   container.height = stageHeight;
@@ -47,7 +59,10 @@ const pixiRain = (
 
   effectsContainer.addChild(container);
 
-  const particleContainer = new PIXI.ParticleContainer(maxNumber, {
+  let elapsed = 0;
+  if (options) container.alpha = options.alpha(0, 0);
+
+  const particleContainer = new PIXI.ParticleContainer(maxNumber || 1, {
     scale: true,
     position: true,
     rotation: true,
@@ -111,11 +126,17 @@ const pixiRain = (
     textureIndex = Math.max(0, Math.min(textureIndex, raindropTextures.length - 1));
 
     const raindrop = new PIXI.Sprite(raindropTextures[textureIndex]) as RaindropSprite;
+    if (options?.tint != null) raindrop.tint = options.tint;
     resetRaindrop(raindrop, true);
     return raindrop;
   };
 
   const tickerFn = (delta: number) => {
+    if (options) {
+      elapsed += delta / 60;
+      container.alpha = options.alpha(elapsed * 1000, 0);
+      delta *= options.speed;
+    }
     for (const raindrop of raindrops) {
       raindrop.y += raindrop.vy * delta;
       if (
@@ -128,6 +149,17 @@ const pixiRain = (
     }
   };
 
+  if (options?.preview) {
+    container.bfResize = (width, height, size) => {
+      stageWidth = width;
+      stageHeight = height;
+      scale *= size;
+      if (size !== 1) {
+        for (const sprite of raindrops) sprite.scale.set(sprite.scale.x * size);
+      }
+    };
+  }
+
   const setupRaindropsAndAnimation = () => {
     raindropTextures.length = 0;
     while (raindrops.length > 0) raindrops.pop();
@@ -136,6 +168,7 @@ const pixiRain = (
     const baseTexture = PIXI.BaseTexture.from(rainTextureUrl);
 
     const finalizeSetup = () => {
+      if (container.destroyed) return;
       if (baseTexture.valid) {
         for (let i = 0; i < NUM_SPRITES; i++) {
           const frame = new PIXI.Rectangle(i * SPRITE_WIDTH, 0, SPRITE_WIDTH, SPRITE_HEIGHT);
@@ -182,10 +215,17 @@ const pixiRain = (
 
   setupRaindropsAndAnimation();
 
-  return { container, tickerKey };
+  return {
+    container,
+    tickerKey,
+    dispose: () => {
+      for (const texture of raindropTextures) texture.destroy(false);
+      raindropTextures.length = 0;
+    },
+  };
 };
 
 registerPerform('rain', {
-  fg: () => pixiRain('rain-foreground-ticker', 'foreground', 30, 50, 0.4, 1),
-  bg: () => pixiRain('rain-background-ticker', 'background', 20, 150, 0.3, 1),
+  fg: (options) => pixiRain('rain-foreground-ticker', 'foreground', 30, 50, 0.4, 1, 200, options),
+  bg: (options) => pixiRain('rain-background-ticker', 'background', 20, 150, 0.3, 1, 200, options),
 });

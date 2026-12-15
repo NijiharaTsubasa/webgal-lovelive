@@ -11,7 +11,9 @@ import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
  */
 export const pixiInit = (sentence: ISentence): IPerform => {
   logger.warn('pixi 被脚本重新初始化');
-  WebGAL.gameplay.performController.unmountPerformByPrefix('PixiPerform', true);
+  const controller = WebGAL.gameplay.performController;
+  for (const perform of controller.performList) perform.fadePixi?.();
+  controller.unmountPerformByPrefix('PixiPerform', true);
   stageStateManager.removeAllPixiPerforms();
   return createNonePerform();
 };

@@ -2,6 +2,7 @@
 import * as PIXI from 'pixi.js';
 import { registerPerform } from '@/Core/util/pixiPerformManager/pixiPerformManager';
 import { WebGAL } from '@/Core/WebGAL';
+import type { PixiEffectOptions } from '../effectOptions';
 // import { SCREEN_CONSTANTS } from '@/Core/util/constants';
 import snowTextureUrl from '@/assets/tex/snow.png';
 
@@ -20,7 +21,17 @@ const pixiSnow = (
   maxNumber: number, // 最大数量
   scale: number, // 大小
   angle: number, // 角度
+  total: number,
+  options?: PixiEffectOptions,
 ) => {
+  if (options?.preview) tickerKey += ':preview';
+  if (options) {
+    const count = Math.round(total * options.density);
+    const near = Math.ceil(count * (options.front ?? (total === 3000 ? 1 / 3 : 0.25)));
+    maxNumber = containerType === 'foreground' ? near : count - near;
+    scale *= options.size;
+    angle += options.angle;
+  }
   const pixiStage = WebGAL.gameplay.pixiStage!;
   const app = pixiStage.currentApp!;
 
@@ -30,7 +41,8 @@ const pixiSnow = (
   const screenWidth = WebGAL.stageWidth;
   const screenHeight = WebGAL.stageHeight;
 
-  const container = new PIXI.Container();
+  const container: PIXI.Container & { bfResize?: (width: number, height: number, size: number) => void } =
+    new PIXI.Container();
 
   container.angle = angle;
 
@@ -38,8 +50,8 @@ const pixiSnow = (
   const absCos = Math.abs(Math.cos(angleInRadians));
   const absSin = Math.abs(Math.sin(angleInRadians));
 
-  const stageWidth = screenWidth * absCos + screenHeight * absSin;
-  const stageHeight = screenWidth * absSin + screenHeight * absCos;
+  let stageWidth = screenWidth * absCos + screenHeight * absSin;
+  let stageHeight = screenWidth * absSin + screenHeight * absCos;
 
   container.width = stageWidth;
   container.height = stageHeight;
@@ -48,7 +60,10 @@ const pixiSnow = (
 
   effectsContainer.addChild(container);
 
-  const particleContainer = new PIXI.ParticleContainer(maxNumber, {
+  let elapsed = 0;
+  if (options) container.alpha = options.alpha(0, 0);
+
+  const particleContainer = new PIXI.ParticleContainer(maxNumber || 1, {
     scale: true,
     position: true,
     rotation: true,
@@ -114,11 +129,17 @@ const pixiSnow = (
     textureIndex = Math.max(0, Math.min(textureIndex, snowflakeTextures.length - 1));
 
     const snowflake = new PIXI.Sprite(snowflakeTextures[textureIndex]) as SnowflakeSprite;
+    if (options?.tint != null) snowflake.tint = options.tint;
     resetSnowflake(snowflake, true);
     return snowflake;
   };
 
   const tickerFn = (delta: number) => {
+    if (options) {
+      elapsed += delta / 60;
+      container.alpha = options.alpha(elapsed * 1000, 0);
+      delta *= options.speed;
+    }
     for (const snowflake of snowflakes) {
       snowflake.y += snowflake.vy * delta;
       snowflake.x += snowflake.vx * delta;
@@ -133,6 +154,17 @@ const pixiSnow = (
     }
   };
 
+  if (options?.preview) {
+    container.bfResize = (width, height, size) => {
+      stageWidth = width;
+      stageHeight = height;
+      scale *= size;
+      if (size !== 1) {
+        for (const sprite of snowflakes) sprite.scale.set(sprite.scale.x * size);
+      }
+    };
+  }
+
   const setupSnowflakesAndAnimation = () => {
     snowflakeTextures.length = 0;
     while (snowflakes.length > 0) snowflakes.pop();
@@ -141,6 +173,7 @@ const pixiSnow = (
     const baseTexture = PIXI.BaseTexture.from(snowTextureUrl);
 
     const finalizeSetup = () => {
+      if (container.destroyed) return;
       if (baseTexture.valid) {
         for (let i = 0; i < NUM_SPRITES; i++) {
           const frame = new PIXI.Rectangle(i * SPRITE_WIDTH, 0, SPRITE_WIDTH, SPRITE_HEIGHT);
@@ -187,15 +220,22 @@ const pixiSnow = (
 
   setupSnowflakesAndAnimation();
 
-  return { container, tickerKey };
+  return {
+    container,
+    tickerKey,
+    dispose: () => {
+      for (const texture of snowflakeTextures) texture.destroy(false);
+      snowflakeTextures.length = 0;
+    },
+  };
 };
 
 registerPerform('snow', {
-  fg: () => pixiSnow('snow-foreground-ticker', 'foreground', 3, 250, 0.4, 0),
-  bg: () => pixiSnow('snow-background-ticker', 'background', 1, 750, 0.2, 0),
+  fg: (options) => pixiSnow('snow-foreground-ticker', 'foreground', 3, 250, 0.4, 0, 1000, options),
+  bg: (options) => pixiSnow('snow-background-ticker', 'background', 1, 750, 0.2, 0, 1000, options),
 });
 
 registerPerform('heavySnow', {
-  fg: () => pixiSnow('heavy-snow-foreground-ticker', 'foreground', 20, 1000, 0.6, -75),
-  bg: () => pixiSnow('heavy-snow-background-ticker', 'background', 10, 2000, 0.3, -80),
+  fg: (options) => pixiSnow('heavy-snow-foreground-ticker', 'foreground', 20, 1000, 0.6, -75, 3000, options),
+  bg: (options) => pixiSnow('heavy-snow-background-ticker', 'background', 10, 2000, 0.3, -80, 3000, options),
 });

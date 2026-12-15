@@ -1,3 +1,4 @@
+import type { ILayerResult } from '@/Core/util/pixiPerformManager/pixiPerformManager';
 import { WEBGAL_NONE } from '@/Core/constants';
 import type { AnimationFrame } from '@/Core/Modules/animations';
 import type { CameraAxes, CameraEntry, CameraTrack } from 'webgal-parser/src/camera';
@@ -21,6 +22,8 @@ export interface IPerform {
   isStarted?: boolean;
   // 卸载演出的函数
   stopFunction: () => void;
+  pixiLayers?: () => [ILayerResult | undefined, ILayerResult | undefined];
+  fadePixi?: () => void;
   cameraEntry?: PerformAnimationTimeline | null;
   cameraTrack?: (target: string) => CameraTrack | undefined;
   adjustAxes?: (target: string, change: CameraAxes) => void;

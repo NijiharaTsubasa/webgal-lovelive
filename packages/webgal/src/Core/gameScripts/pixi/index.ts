@@ -1,40 +1,62 @@
-import { ISentence } from '@/Core/controller/scene/sceneInterface';
-import { IPerform } from '@/Core/Modules/perform/performInterface';
-import { logger } from '@/Core/util/logger';
-import { IResult, call } from '../../util/pixiPerformManager/pixiPerformManager';
-
+import type { ISentence } from '@/Core/controller/scene/sceneInterface';
+import { createNonePerform, type IPerform } from '@/Core/Modules/perform/performInterface';
+import { call, hasPerform, type IResult } from '@/Core/util/pixiPerformManager/pixiPerformManager';
 import { WebGAL } from '@/Core/WebGAL';
+import { placePixiEffect, readPixiEffectOptions } from './effectOptions';
+import { destroyPixiEffectLayer } from './effectPreview';
 
-/**
- * 运行一段pixi演出
- * @param sentence
- */
 export const pixi = (sentence: ISentence): IPerform => {
-  const pixiPerformName = 'PixiPerform' + sentence.content;
-  let fg: IResult['fg'];
-  let bg: IResult['bg'];
+  if (!hasPerform(sentence.content)) return createNonePerform();
+
+  const performName = 'PixiPerform' + sentence.content;
+  const exitKey = 'bfExit:' + performName;
+  const options = readPixiEffectOptions(sentence.args);
+  const controller = WebGAL.gameplay.performController;
+  let stage = WebGAL.gameplay.pixiStage;
+  let layers: IResult = {};
 
   return {
-    performName: pixiPerformName,
+    performName,
+    pixiLayers: () => [layers.fg, layers.bg],
     duration: 0,
     isHoldOn: true,
     startFunction: () => {
-      const res: IResult = call(sentence.content);
-      fg = res.fg;
-      bg = res.bg;
+      stage = WebGAL.gameplay.pixiStage;
+      if (controller.performList.some((perform) => perform.performName === exitKey)) {
+        controller.unmountPerform(exitKey, true);
+      }
+      if (options?.density === 0) return;
+      layers = call(sentence.content, options);
+      if (options) {
+        for (const layer of [layers.fg, layers.bg]) {
+          if (layer) placePixiEffect(layer.container, options);
+        }
+      }
+    },
+    fadePixi() {
+      if (!stage || !options?.exit || WebGAL.gameplay.isFastPreview || this.performName !== performName) return;
+      if (!layers.fg && !layers.bg) return;
+      this.performName = exitKey;
+      options.leaving = true;
+      let elapsed = 0;
+      stage.registerAnimation(
+        {
+          setStartState: () => {},
+          setEndState: () => {},
+          tickerFunc: (delta) => {
+            elapsed += (delta * 1000) / 60;
+            options.fade = Math.max(0, 1 - elapsed / options.exit);
+            if (!options.fade) controller.unmountPerform(exitKey, true);
+          },
+        },
+        exitKey,
+      );
     },
     stopFunction: () => {
-      logger.warn('现在正在卸载pixi演出');
-      if (fg) {
-        fg.container.destroy({ texture: true, baseTexture: true });
-        WebGAL.gameplay.pixiStage?.foregroundEffectsContainer.removeChild(fg.container);
-        WebGAL.gameplay.pixiStage?.removeAnimation(fg.tickerKey);
-      }
-      if (bg) {
-        bg.container.destroy({ texture: true, baseTexture: true });
-        WebGAL.gameplay.pixiStage?.backgroundEffectsContainer.removeChild(bg.container);
-        WebGAL.gameplay.pixiStage?.removeAnimation(bg.tickerKey);
-      }
+      if (options?.exit) stage?.removeAnimation(exitKey);
+      destroyPixiEffectLayer(stage, layers.fg);
+      destroyPixiEffectLayer(stage, layers.bg);
+      layers = {};
     },
     blockingNext: () => false,
     blockingAuto: () => false,
