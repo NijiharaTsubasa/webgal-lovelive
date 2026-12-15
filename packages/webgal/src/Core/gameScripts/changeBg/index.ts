@@ -18,6 +18,7 @@ import localforage from 'localforage';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
 import { parseTransformFrame } from '../parseTransformFrame';
 import { isHardCameraCut } from '@/Core/controller/gamePlay/ordinaryCameraCut';
+import { updateCameraTarget } from '@/Core/controller/stage/pixi/cameraStage';
 
 /**
  * 进行背景图片的切换
@@ -53,6 +54,7 @@ export const changeBg = (sentence: ISentence): IPerform => {
    * 删掉相关 Effects，因为已经移除了
    */
   if (isUrlChanged) {
+    updateCameraTarget('bg-main');
     // 必须先卸载旧的动画演出：它的 stopFunction 会写回终态，晚于清空 effects 会把旧变换复活
     WebGAL.gameplay.performController.unmountPerform(`animation-bg-main`, true);
     stageStateManager.removeEffectByTargetId(`bg-main`);

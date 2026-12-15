@@ -7,7 +7,7 @@ import { WebGAL } from '@/Core/WebGAL';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
 import cloneDeep from 'lodash/cloneDeep';
 import { beginCharacterLoading, cancelCharacterLoading, commitPreviewCharacters, isCharacterLoadingBusy, prepareStageCharacters, tryPrepareStageCharacters } from '@/Core/util/sceneCharacterLoading';
-import { advanceOrdinaryCameraCut, cancelOrdinaryCameraCut, isOrdinaryCameraCutPending } from './ordinaryCameraCut';
+import { advanceOrdinaryCameraCut, cancelOrdinaryCameraCut, finishOrdinaryCameraCut, isOrdinaryCameraCutPending } from './ordinaryCameraCut';
 
 /**
  * 执行一次推进前检查。
@@ -174,7 +174,8 @@ export const continueSentence = async (keepCameraEntries = false) => {
  */
 export const nextSentence = async () => {
   if (offlineExportHost?.beforeNext() === false) return;
-  if (isCharacterLoadingBusy() || isOrdinaryCameraCutPending()) return;
+  if (isCharacterLoadingBusy()) return;
+  if (isOrdinaryCameraCutPending()) return finishOrdinaryCameraCut();
   WebGAL.events.userInteractNext.emit();
 
   const GUIState = webgalStore.getState().GUI;

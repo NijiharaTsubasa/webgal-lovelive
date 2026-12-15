@@ -5,7 +5,7 @@ import {
 import type { ISentence } from '@/Core/controller/scene/sceneInterface';
 import type { IAnimationObject } from '@/Core/controller/stage/pixi/PixiController';
 import {
-  applyCameraAppearance, applyCameraGeometry, buildStageCamera, CAMERA_PACK_KEY, isCameraOfflineExport,
+  applyCameraAppearance, buildStageCamera, CAMERA_PACK_KEY, isCameraOfflineExport,
   isOrdinaryCameraPlayback, readCameraGeometry, readCameraStage, resolveCameraFocus, writeStageCamera,
 } from '@/Core/controller/stage/pixi/cameraStage';
 import { getRandomPerformName } from '@/Core/Modules/perform/performController';
@@ -35,7 +35,8 @@ export const setCamera = (sentence: ISentence): IPerform => {
     return createNonePerform();
   }
 
-  if (!plan.tracks.length) {
+  if (!plan.tracks.length && !plan.hasDepth) {
+    if (config.action === 'restore' && config.restoreAll) writeStageCamera(plan);
     if (config.independent) {
       if (WebGAL.gameplay.isFastPreview && !fastPreviewTarget) return createNonePerform();
       return {
@@ -58,7 +59,10 @@ export const setCamera = (sentence: ISentence): IPerform => {
     const name = `animation-${track.target}`;
     const entry = controller.getPerformByName(name)?.cameraEntry;
     if (entry) {
-      if (config.action !== 'capture') entry.cameraGeometry = true;
+      if (config.action !== 'capture') {
+        entry.cameraGeometry = true;
+        entry.cameraRotation = track.rotates;
+      }
     } else {
       controller.unmountPerform(name, true);
     }
@@ -68,11 +72,12 @@ export const setCamera = (sentence: ISentence): IPerform => {
   plan = buildStageCamera(config);
   for (const track of plan.tracks) {
     track.start = live.get(track.target) ?? track.start;
+    track.rotates ||= (track.start.rotation || 0) !== (track.last.rotation || 0);
     track.frames[0] = { ...cameraClone(track.start), duration: 0 };
   }
   const historical = WebGAL.gameplay.isFastPreview && !fastPreviewTarget;
   writeStageCamera(plan);
-  if (!plan.tracks.length || historical || config.action === 'capture') return createNonePerform();
+  if (historical || config.action === 'capture') return createNonePerform();
 
   const duration = plan.duration;
   const hold = getBooleanArgByKey(sentence, 'keep') === true;
@@ -87,7 +92,13 @@ export const setCamera = (sentence: ISentence): IPerform => {
     stopped = true;
     clearTimeout(timer);
     for (const key of keys) stage?.removeAnimation(key);
-    if (cameraPreview.activeToken === token) cameraPreview.activeToken = null;
+    if (cameraPreview.activeToken === token) {
+      cameraPreview.activeToken = null;
+      if (plan.hasDepth) {
+        cameraPreview.depthMove = null;
+        stage?.requestRender();
+      }
+    }
   };
 
   return {
@@ -96,16 +107,41 @@ export const setCamera = (sentence: ISentence): IPerform => {
     isHoldOn: hold,
     blockingNext: () => false,
     blockingAuto: () => !hold,
+    cameraTrack: (target) => plan.tracks.find((track) => track.target === target),
+    adjustAxes: (target, change) => {
+      const track = plan.tracks.find((item) => item.target === target);
+      if (!track) return;
+      for (const frame of [...track.frames, track.last]) {
+        if (change.rotation != null) {
+          track.rotates = false;
+          frame.rotation = change.rotation;
+        }
+        Object.assign(frame.position, change.position);
+        Object.assign(frame.scale, change.scale);
+      }
+    },
+    dropTarget: (target, entry, manual) => {
+      if (entry) {
+        plan.pack.entries = plan.pack.entries.map((item) => item.target === target ? entry : item);
+        if (!manual) return;
+      }
+      if (started) stage?.removeAnimationWithoutSetEndState(`camera:${token}:${target}`);
+      else plan.tracks = plan.tracks.filter((track) => track.target !== target);
+      if (!entry) plan.pack.entries = plan.pack.entries.filter((item) => item.target !== target);
+    },
     startFunction: () => {
       if (stopped) return;
       started = true;
       epoch = performance.now();
       cameraPreview.activeToken = token;
+      if (plan.hasDepth) {
+        cameraPreview.depthMove = duration ? { plan, epoch } : null;
+        stage?.requestCameraDepthRender();
+      }
       for (const track of plan.tracks) {
         const key = `camera:${token}:${track.target}`;
         keys.push(key);
-        let latest = cameraClone(track.last);
-        const appearanceCache = {};
+        const appearanceCache = { track };
         const refreshedFrames = () => {
           const current = readCameraStage();
           const object = current.objects.find((item) => item.target === track.target);
@@ -117,7 +153,8 @@ export const setCamera = (sentence: ISentence): IPerform => {
             if (freshTrack) {
               track.frames = freshTrack.frames;
               track.frames[0] = { ...cameraClone(track.start), duration: 0 };
-              latest = cameraGeometry(track.frames[track.frames.length - 1]);
+              const latest = cameraGeometry(track.frames[track.frames.length - 1]);
+              if (track.rotates) latest.rotation ??= 0;
               track.last = latest;
               const entry = plan.pack.entries.find((item) => item.target === track.target);
               if (entry) {
@@ -135,14 +172,19 @@ export const setCamera = (sentence: ISentence): IPerform => {
           const container = stage?.getStageObjByKey(track.target)?.pixiContainer;
           if (!container || container.destroyed) return;
           applyCameraAppearance(track.target, container, appearanceCache);
-          applyCameraGeometry(container, geometry);
+          const { manual } = track;
+          if (manual?.position?.x == null) container.x = geometry.position.x;
+          if (manual?.position?.y == null) container.y = geometry.position.y;
+          if (manual?.scale?.x == null) container.scale.x = geometry.scale.x;
+          if (manual?.scale?.y == null) container.scale.y = geometry.scale.y;
+          if (track.rotates) container.rotation = geometry.rotation || 0;
           stage?.requestRender();
         };
         const animation: IAnimationObject = {
           setStartState: () => apply(sampleCameraTrack(track.frames, 0, config.ease)),
           tickerFunc: () => apply(sampleCameraTrack(refreshedFrames(), Math.min(duration, performance.now() - epoch), config.ease)),
-          setEndState: () => { refreshedFrames(); apply(latest); },
-          getEndStateEffect: () => latest,
+          setEndState: () => { refreshedFrames(); apply(track.last); },
+          getEndStateEffect: () => track.last,
           forceStopWithoutSetEndState: () => {},
         };
         if (duration === 0 && (isOrdinaryCameraPlayback() || (isCameraOfflineExport() && config.action === 'restore'))) {

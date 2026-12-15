@@ -82,18 +82,20 @@ test('only final identities in a next batch allocate; an unchanged final identit
   assert.equal(plan([figure('b',{next:true}),figure('a',{next:true}),say()],state).requests.length,0);
 });
 
-test('fileless walk keeps the projected figure and its motion until explicit clear', () => {
+test('empty figure files clear the actor even with walk, color or motion arguments', () => {
   const state = empty();
   state.freeFigure = [{ key: 'anon', name: 'game/a/config.json', basePosition: 'left' }];
   state.live2dMotion = [{ target: 'anon', motion: 'pose' }];
-  const walk = figure('', { id: 'anon', walk: '25,2,-3,7,4', next: true });
-  const stop = figure('', { id: 'anon', walk: 'off', next: true });
-  const projected = plan([walk, stop, say()], state);
-  assert.equal(projected.requests.length, 0);
+  for (const args of [{ walk: '25,2,-3,7,4' }, { hairColor: 'off' }, { irisColor: 'off' },
+    { motion: 'angry01' }, { walk: 'off', motion: 'angry01' }]) {
+    const projected = plan([figure('', { id: 'anon', ...args, next: true }), say()], state);
+    assert.equal(projected.requests.length, 0);
+    assert.equal(projected.projectedFigures.get('anon').url, '');
+  }
+  const walk = figure('a', { id: 'anon', left: true, walk: '25,2,-3,7,4', next: true });
+  const projected = plan([walk, say()], state);
   assert.equal(projected.projectedFigures.get('anon').url, 'game/a/config.json');
   assert.equal(projected.projectedFigures.get('anon').motion, 'pose');
-  const cleared = plan([walk, figure('', { id: 'anon', walk: 'off', clear: true, next: true }), say()], state);
-  assert.equal(cleared.projectedFigures.get('anon').url, '');
 });
 
 test('same identity preserves absent commands and bounds; explicit bounds and free-figure positions create identities', () => {

@@ -105,6 +105,7 @@ function moveMatrix(matrix: Matrix, pivot: { x: number; y: number }, step: WalkS
 }
 
 export class StageMotion {
+  private readonly exitColors = new WeakMap<Container, FigureColors>();
   private readonly layer = new Container();
   public readonly wind: StageWind;
   private readonly colorBaselines = new WeakMap<IScene, Map<number, { key: string; colors: FigureColors }>>();
@@ -253,7 +254,7 @@ export class StageMotion {
     if (changed) this.stage.requestLightingRender();
   }
 
-  public applyWalk(scene: IScene, id: string, line: number | undefined, raw: string | null, hasFile: boolean, exists: boolean, only: boolean, walkAt: number | null) {
+  public applyWalk(scene: IScene, id: string, line: number | undefined, raw: string | null, show: boolean, exists: boolean, walkAt: number | null) {
     const old = stageStateManager.getCalculationStageState().figureMetaData[id]?.bfxWalk;
     if (raw !== null && line !== undefined) {
       let baselines = this.walkBaselines.get(scene);
@@ -261,8 +262,6 @@ export class StageMotion {
       baselines.set(line, { key: id, walk: exists ? old ?? null : null });
       if (this.walkDraft?.key === id && this.walkDraft.line === line) this.walkDraft.base = exists ? old ?? null : null;
     }
-    if (only && !exists) return;
-    const show = hasFile || only;
     const keep = show && exists;
     if ((keep && raw === 'inherit') || ((raw === null || !show) && (!old || keep))) return;
     let next: FigureWalk | null = null;
@@ -278,9 +277,15 @@ export class StageMotion {
     this.stage.requestLightingRender();
   }
 
+  public rememberExitColors(id: string) {
+    const meta = stageStateManager.getCalculationStageState().figureMetaData[id];
+    const current = this.stage.getStageObjByKey(id);
+    if (current?.pixiContainer && meta) this.exitColors.set(current.pixiContainer, { ...meta });
+  }
+
   public applyColors(
     scene: IScene, id: string, line: number | undefined, values: ColorArgs,
-    hasFile: boolean, exists: boolean, only: boolean, duration: number, colorAt: number | null,
+    show: boolean, exists: boolean, duration: number, colorAt: number | null,
   ) {
     const meta = stageStateManager.getCalculationStageState().figureMetaData[id];
     const hasColor = colorKeys.some((channel) => values[channel] != null);
@@ -295,8 +300,6 @@ export class StageMotion {
         }
       }
     }
-    if (only && !exists) return;
-    const show = hasFile || only;
     const keep = show && exists;
     let changed = false;
     for (const channel of colorKeys) {
@@ -356,7 +359,10 @@ export class StageMotion {
       const container = object.pixiContainer;
       if (!container || container.destroyed) continue;
       const sprite = container.children[0];
-      if (sprite) refreshLive2dPalette(sprite, this.colors(object.key), now);
+      if (sprite) {
+        const exit = object.isExiting && this.exitColors.get(container);
+        refreshLive2dPalette(sprite, exit || this.colors(object.key), now);
+      }
       const step = !object.isExiting && this.walk(object.key);
       const animated = this.walkTransforms.get(container);
       const transform = container.transform;

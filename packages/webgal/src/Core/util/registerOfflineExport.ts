@@ -9,6 +9,7 @@ import { useTextDelay, useTextAnimationDuration } from '@/hooks/useTextOptions';
 import { getCharacterLoadingStatus, prepareStageCharacters } from '@/Core/util/sceneCharacterLoading';
 import { webgalStore } from '@/store/store';
 import { lightingRuntime } from '@/Core/Modules/lighting/lightingRuntime';
+import { cameraPreview } from '@/Core/util/syncWithEditor/runtime/cameraPreview';
 
 offlineExportHost?.register({
   core: WebGAL,
@@ -31,6 +32,7 @@ offlineExportHost?.register({
     const stage = WebGAL.gameplay.pixiStage;
     stage?.renderGltfPoses();
     stage?.stageMotion.refresh();
+    if (stage) cameraPreview.drawDepth(stage);
     lightingRuntime?.refresh(true);
   },
 });

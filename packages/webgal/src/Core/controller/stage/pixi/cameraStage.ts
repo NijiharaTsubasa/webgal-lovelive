@@ -7,8 +7,10 @@ import {
   cameraSameGeometry,
   parseCameraPack,
   planCamera,
+  type CameraAxes,
   type CameraGeometry,
   type CameraObject,
+  type CameraTrack,
 } from 'webgal-parser/src/camera';
 import { WebGAL } from '@/Core/WebGAL';
 import { FIGURE_POSITIONS, figureStateKeyByPosition, normalizeFigureBounds } from '@/Core/Modules/stage/stageInterface';
@@ -24,6 +26,65 @@ import { assignPixiTransform } from './stageEffectTransform';
 export const CAMERA_PACK_KEY = '__WEBGAL_CAMERA';
 export function hasCameraComposition(): boolean {
   return Boolean(stageStateManager.getCalculationStageState().GameVar[CAMERA_PACK_KEY]);
+}
+
+export function getActiveStageCamera() {
+  const controller = WebGAL.gameplay.performController;
+  return controller.performList.find((perform) => perform.performName === 'webgal-camera')
+    ?? controller.getPerformByName('webgal-camera');
+}
+
+export function updateCameraTarget(target: string, source?: string, change?: CameraAxes, single = false) {
+  const raw = stageStateManager.getCalculationStageState().GameVar[CAMERA_PACK_KEY];
+  if (!raw) return;
+  const active = getActiveStageCamera();
+  if (!source && !single) active?.dropTarget?.(target);
+  if (single && change) active?.adjustAxes?.(target, change);
+  let pack;
+  try {
+    pack = parseCameraPack(raw);
+  } catch {
+    return;
+  }
+  const index = pack.entries.findIndex((entry) => entry.target === target);
+  if (index < 0) return;
+  const entry = pack.entries[index];
+  const previous = source ? cameraClone(entry.last) : undefined;
+  if (!source && !single) {
+    pack.entries.splice(index, 1);
+  } else {
+    const manual = Boolean(change?.position || change?.scale);
+    if (source) entry.source = source;
+    if (change?.rotation != null && Number.isFinite(change.rotation)) {
+      entry.base.rotation = entry.last.rotation = change.rotation;
+      entry.pose.rotation = 0;
+      if (entry.groupPose) {
+        entry.groupPose.rotation = 0;
+        if (entry.adjustment) entry.adjustment.rotation = 0;
+      }
+    }
+    if (manual && change) {
+      for (const key of ['base', 'last'] as const) {
+        const geometry = entry[key];
+        entry[key] = cameraGeometry({
+          ...geometry,
+          ...change,
+          position: { ...geometry.position, ...change.position },
+          scale: { ...geometry.scale, ...change.scale },
+        });
+      }
+      const { pose } = entry;
+      delete entry.groupPose;
+      if (change.scale?.x != null) pose.zoomX = 1;
+      if (change.scale?.y != null) pose.zoomY = 1;
+      const projected = cameraPoseGeometry(entry.base, entry.anchor, pose, readCameraStage().size);
+      pose.offsetX = (pose.offsetX || 0) + entry.last.position.x - projected.position.x;
+      pose.offsetY = (pose.offsetY || 0) + entry.last.position.y - projected.position.y;
+    }
+    active?.dropTarget?.(target, entry, manual && !single);
+  }
+  stageStateManager.setStageVar({ key: CAMERA_PACK_KEY, value: JSON.stringify(pack) });
+  return previous;
 }
 
 export interface CameraStageObject extends CameraObject {
@@ -98,8 +159,8 @@ export function resolveCameraFocus(object: CameraObject, base: CameraGeometry, h
   };
 }
 
-export function buildStageCamera(config: unknown) {
-  return planStageCamera(config, readCameraStage(), stageStateManager.getCalculationStageState().GameVar[CAMERA_PACK_KEY]);
+export function buildStageCamera(config: unknown, stage = readCameraStage()) {
+  return planStageCamera(config, stage, stageStateManager.getCalculationStageState().GameVar[CAMERA_PACK_KEY]);
 }
 
 export function writeStageCamera(plan: ReturnType<typeof buildStageCamera>) {
@@ -108,7 +169,7 @@ export function writeStageCamera(plan: ReturnType<typeof buildStageCamera>) {
 }
 
 export function readCameraGeometry(container: WebGALPixiContainer): CameraGeometry {
-  return { position: { x: container.x, y: container.y }, scale: { x: container.scale.x, y: container.scale.y } };
+  return { rotation: container.rotation, position: { x: container.x, y: container.y }, scale: { x: container.scale.x, y: container.scale.y } };
 }
 
 export function applyCameraGeometry(container: WebGALPixiContainer, geometry: CameraGeometry) {
@@ -116,10 +177,12 @@ export function applyCameraGeometry(container: WebGALPixiContainer, geometry: Ca
   container.y = geometry.position.y;
   container.scale.x = geometry.scale.x;
   container.scale.y = geometry.scale.y;
+  if (geometry.rotation != null) container.rotation = geometry.rotation;
 }
 
 export function applyCameraAppearance(
-  target: string, container: WebGALPixiContainer, cache: { container?: WebGALPixiContainer; signature?: string } = {},
+  target: string, container: WebGALPixiContainer,
+  cache: { container?: WebGALPixiContainer; signature?: string; track?: CameraTrack } = {},
 ) {
   if (container.destroyed) return;
   if (WebGAL.gameplay.pixiStage?.hasNonCameraAnimation(target)) {
@@ -129,6 +192,7 @@ export function applyCameraAppearance(
   const transform = stageStateManager.getCalculationStageState().effects.find((effect) => effect.target === target)?.transform;
   if (!transform) return;
   const { position, scale, x, y, ...appearance } = transform as typeof transform & { x?: number; y?: number };
+  if (cache.track?.rotates) delete appearance.rotation;
   const signature = JSON.stringify(appearance);
   if (cache.container === container && cache.signature === signature) return;
   assignPixiTransform(container, appearance);
@@ -177,9 +241,19 @@ export function isOrdinaryCameraPlayback(): boolean {
 }
 
 /** Historical preview needs preceding assets to compute focus and slot anchors. */
-export async function prepareCameraStageForPreview(isLatest: () => boolean, content?: string) {
+export async function prepareCameraStageForPreview(isLatest: () => boolean, content?: string, cameraEditor = false) {
   if (offlineExportHost?.shouldRenderGltfFrames?.() === false) return;
   const state: IStageState = stageStateManager.getCalculationStageState();
+  let focus: Set<string> | undefined;
+  if (cameraEditor) {
+    try {
+      const config = normalizeCameraConfig(content);
+      focus = new Set(config.action === 'move' ? config.points.flatMap((point) =>
+        point.focus === 'figure' ? [point.target] : []) : []);
+    } catch {
+      return;
+    }
+  }
   if (offlineExportHost) {
     // A stage-only shot uses the logical stage transform. Object tracks and
     // figure focus also need the fitted sprite bounds, but never its pixels.
@@ -190,20 +264,29 @@ export async function prepareCameraStageForPreview(isLatest: () => boolean, cont
     } catch {
       // The executor can still substitute variables before running setCamera.
     }
-  } else {
+  } else if (!cameraEditor) {
     await prepareStageCharacters(state, new AbortController().signal);
     if (!isLatest()) return;
   }
-  stageStateManager.commit({ skipAnimation: true, gltfLayoutOnly: Boolean(offlineExportHost) });
+  // A glTF prefix needs the fitted canvas bounds. The final preview commit mounts real actors.
+  stageStateManager.commit({ skipAnimation: true, gltfLayoutOnly: Boolean(offlineExportHost) || cameraEditor });
   const stage = WebGAL.gameplay.pixiStage;
   if (!stage) return;
-  const targets = readCameraStage(state, stage).objects.filter((object) => object.kind !== 'stage').map((object) => object.target);
+  const targets = readCameraStage(state, stage).objects
+    .filter((object) => object.kind !== 'stage' && (!focus || focus.has(object.target))).map((object) => object.target);
   const embedder = cameraHost.__pwClock?.controller?._embedder;
   const now = embedder ? () => embedder.performanceNow() : () => performance.now();
   const wallTimer = offlineExportHost?.scheduleResourceTask ?? (embedder ? embedder.setTimeout.bind(embedder) : setTimeout);
   const started = now();
-  while (isLatest() && targets.some((target) => !stage.getStageObjByKey(target)?.pixiContainer?.children.length)) {
-    if (now() - started > 5000) throw new Error('预览定位等待舞台素材超时，请确认资源可加载后重试');
+  while (isLatest() && targets.some((target) => {
+    const object = stage.getStageObjByKey(target);
+    const resourceError = cameraEditor && object?.sourceUrl && stage.assetLoader?.resources[object.sourceUrl]?.error;
+    return !object?.pixiContainer?.children.length && !(cameraEditor && resourceError);
+  })) {
+    if (now() - started > 5000) {
+      if (cameraEditor) return;
+      throw new Error('预览定位等待舞台素材超时，请确认资源可加载后重试');
+    }
     await new Promise<void>((resolve) => wallTimer(resolve, 16));
   }
 }

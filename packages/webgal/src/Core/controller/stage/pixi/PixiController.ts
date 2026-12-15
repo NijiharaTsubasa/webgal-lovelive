@@ -28,6 +28,7 @@ import { takePreparedGltfCharacter } from '@/Core/Modules/gltf/gltfSceneResidenc
 import { GltfCharacterSprite } from './GltfCharacterSprite';
 import { webgalStore } from '@/store/store';
 import { hasCameraComposition, reconcileCameraAnchor } from './cameraStage';
+import { cameraPreview } from '@/Core/util/syncWithEditor/runtime/cameraPreview';
 import { mountImageInCameraCut, takeCameraCutModel } from '@/Core/controller/gamePlay/ordinaryCameraCut';
 import { getAnimateDuration } from '@/Core/Modules/animationFunctions';
 import { StageMotion } from './stageMotion';
@@ -256,6 +257,11 @@ export default class PixiStage {
     this.requestRender();
   }
 
+  public requestCameraDepthRender() {
+    this.updateTickerStatus();
+    this.requestRender();
+  }
+
   public setLightingPresentationActive(active: boolean) {
     this.lightingPresentationActive = active;
     this.requestLightingRender();
@@ -264,8 +270,9 @@ export default class PixiStage {
   private updateStageEffects() {
     if (offlineExportHost) return;
     this.stageMotion.refresh();
+    cameraPreview.drawDepth(this);
     lightingRuntime?.refresh();
-    const animating = this.stageMotion.hasAnimation() || (lightingRuntime?.needsAnimation() ?? false);
+    const animating = Boolean(cameraPreview.depthMove) || this.stageMotion.hasAnimation() || (lightingRuntime?.needsAnimation() ?? false);
     if (this.stageEffectsAnimating === animating) return;
     this.stageEffectsAnimating = animating;
     this.updateTickerStatus();
@@ -759,6 +766,7 @@ export default class PixiStage {
         // Give each lease its own Pixi texture instead of the canvas-keyed cache.
         texture = new PIXI.Texture(new PIXI.BaseTexture(loaded.canvas));
         const sprite = new GltfCharacterSprite(texture, bounds);
+        Object.assign(sprite, { portraitSource: loaded.portraitSource });
         windForFrame = this.stageMotion.wind.bindCharacter(key, sprite);
         layoutSprite(sprite);
         texture.baseTexture.update();
@@ -1272,7 +1280,8 @@ export default class PixiStage {
             }
             console.log(overrideBounds);
             const prepared = takeCameraCutModel(key, jsonPath, overrideBounds);
-            const models = [prepared ?? await Live2D.Live2DModel.from(jsonPath, {
+            const ready = prepared instanceof Promise ? await prepared : prepared;
+            const models = [ready ?? await Live2D.Live2DModel.from(jsonPath, {
                 autoInteract: false,
                 overWriteBounds: {
                   x0: overrideBounds[0],
@@ -2043,7 +2052,7 @@ export default class PixiStage {
       );
 
       this.stageEffectsAnimating = !offlineExportHost
-        && (this.stageMotion.hasAnimation() || (lightingRuntime?.needsAnimation() ?? false));
+        && (Boolean(cameraPreview.depthMove) || this.stageMotion.hasAnimation() || (lightingRuntime?.needsAnimation() ?? false));
       const shouldRun = hasActiveAnimations || hasDynamicObjects || this.stageEffectsAnimating;
 
       if (shouldRun) {

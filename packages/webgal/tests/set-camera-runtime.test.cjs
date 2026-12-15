@@ -28,7 +28,11 @@ function fixture({ offlinePlanning = false, offlineRender = false } = {}) {
       animations.get(key)?.animation.setEndState();
       animations.delete(key);
     },
+    removeAnimationWithoutSetEndState(key) { animations.delete(key); },
     requestRender() {},
+    requestCameraDepthRender() {},
+    get figureObjects() { return Array.from(mounted.values()).filter(({ key }) => key !== 'bg-main' && key !== 'stage-main'); },
+    get backgroundObjects() { return [mounted.get('bg-main')]; },
   };
   function object(target, sourceUrl, anchor, bounds, figureIdentity) {
     const container = {
@@ -36,11 +40,13 @@ function fixture({ offlinePlanning = false, offlineRender = false } = {}) {
       getBasePosition: () => anchor,
       __cameraSlotX: { left: 100, center: 500, right: 900 },
       getLocalBounds: () => bounds,
+      once() {},
+      removeListener() {},
       getBounds() {
         return { ...bounds, x: anchor.x + bounds.x + this.x, y: anchor.y + bounds.y + this.y };
       },
     };
-    mounted.set(target, { sourceUrl, figureIdentity, pixiContainer: container });
+    mounted.set(target, { key: target, sourceUrl, figureIdentity, pixiContainer: container });
     return container;
   }
   const stageMain = object('stage-main', '', { x: 500, y: 250 }, { x: -500, y: -250, width: 1000, height: 500 });
@@ -62,14 +68,22 @@ function fixture({ offlinePlanning = false, offlineRender = false } = {}) {
   };
   const entry = { cameraEntry: [] };
   const controller = {
+    performList: [],
     getPerformByName: (name) => name === 'animation-bg-main' ? entry : undefined,
     unmountPerform() {},
   };
-  const WebGAL = { gameplay: { pixiStage: stage, performController: controller, isFastPreview: false } };
+  const animationDefinitions = [];
+  const WebGAL = {
+    gameplay: { pixiStage: stage, performController: controller, isFastPreview: false },
+    animationManager: {
+      addAnimation: (animation) => animationDefinitions.push(animation),
+      getAnimations: () => animationDefinitions,
+    },
+  };
   const mocks = {
     '@/Core/WebGAL': { WebGAL },
     '@/Core/Modules/stage/stageStateManager': { stageStateManager },
-    '@/Core/util/logger': { logger: { warn: (...args) => log.push(args) } },
+    '@/Core/util/logger': { logger: { debug() {}, warn: (...args) => log.push(args) } },
     '@/Core/util/sceneCharacterLoading': {
       isCharacterLoadingBusy: () => false,
       prepareStageCharacters: async () => { log.push('prepare'); },
@@ -82,6 +96,10 @@ function fixture({ offlinePlanning = false, offlineRender = false } = {}) {
     '@/store/store': {},
     '@/store/GUIReducer': {},
     './filterSentenceArg': {},
+    'pixi.js': { filters: { BlurFilter: class {
+      constructor(blur) { this.blur = blur; }
+      destroy() { this.destroyed = true; }
+    } } },
   };
   const modules = new Map();
   function load(filename) {
@@ -91,6 +109,10 @@ function fixture({ offlinePlanning = false, offlineRender = false } = {}) {
     loaded.require = (name) => {
       if (Object.hasOwn(mocks, name)) return mocks[name];
       if (name === 'webgal-parser/src/camera') return load(parserCamera);
+      if (name === '@/Core/controller/stage/pixi/PixiController') {
+        const { assignPixiTransform } = load(path.join(src, 'Core/controller/stage/pixi/stageEffectTransform.ts'));
+        return { __esModule: true, default: { assignTransform: assignPixiTransform } };
+      }
       if (name.startsWith('@/')) return load(path.join(src, name.slice(2) + '.ts'));
       if (name.startsWith('.')) return load(path.resolve(path.dirname(filename), name + '.ts'));
       return require(name);
@@ -110,7 +132,7 @@ function fixture({ offlinePlanning = false, offlineRender = false } = {}) {
     command: commandType.setCamera, content: JSON.stringify(config), args: keys.map((key) => ({ key, value: true })),
   });
   return { state, WebGAL, camera, cameraStage, cameraPreview, sentence, commandType, stage,
-    stageMain, background, object, animations, entry, log, engine };
+    stageMain, background, object, animations, animationDefinitions, entry, log, engine };
 }
 
 const point = (value = {}) => ({ x: 0.5, y: 0.5, zoom: 2, duration: 1000, focus: 'point', target: '', height: 0.3, ...value });
@@ -259,10 +281,13 @@ test('offline prefix skips stage-only mounts and measures figure shots without p
   assert.deepEqual(f.log, Array(2).fill({ skipAnimation: true, gltfLayoutOnly: true }));
 });
 
-test('editor camera preview still prepares the real stage', async () => {
+test('editor camera geometry waits for the focused actor while final stage preparation stays separate', async () => {
   const f = fixture();
-  await f.cameraStage.prepareCameraStageForPreview(() => true, f.sentence(config()).content);
-  assert.deepEqual(f.log, ['prepare']);
+  f.state.freeFigure = [actor, { key: 'unloaded', name: 'game/figure/other.json', basePosition: 'center' }];
+  mountActor(f);
+  await f.cameraStage.prepareCameraStageForPreview(() => true,
+    f.sentence(config({ points: [actorFocus] })).content, true);
+  assert.deepEqual(f.log, []);
 });
 
 test('offline timing uses the camera path duration without waiting for figure geometry', async () => {
@@ -330,8 +355,85 @@ test('figureParameters returns each live slot offset while preview readiness is 
   assert.deepEqual(api.preview(shot, 100).targets, [actor.key]);
   api.clearPreview();
   const unavailable = { ...shot, targets: { background: false, figures: [actor.key, 'unloaded'] } };
-  assert.throws(() => api.preview(unavailable, 100), /对象还在加载/);
+  assert.deepEqual(api.preview(unavailable, 100).targets, [actor.key]);
+  api.clearPreview();
+  assert.throws(() => api.preview({ ...shot, targets: { background: false, figures: ['unloaded'] } }, 100), /所选背景或立绘尚未就绪/);
+  assert.throws(() => api.preview({ ...shot, points: [point({ focus: 'figure', target: 'unloaded' })] }, 100), /取景立绘尚未就绪：unloaded/);
   assert.deepEqual(f.stage.getAllLockedObject(), []);
+});
+
+test('camera preview interpolates multi-turn rotation and depth and releases only its own filter', () => {
+  const f = fixture();
+  f.state.freeFigure = [actor, { key: 'other', name: 'other.png', basePosition: 'center' }];
+  const portrait = mountActor(f);
+  const other = f.object('other', 'other.png', { x: 500, y: 250 }, actorBounds);
+  const existingFilter = {};
+  other.filters = [existingFilter];
+  const shot = config({ points: [
+    point({ rotation: 540, depth: { id: 'actor', bg: 16, others: 8 } }),
+    point({ rotation: 180, depth: { id: 'actor', bg: 24, others: 14, blurIds: ['actor'] } }),
+  ] });
+  f.cameraPreview.preview(shot, 250);
+  f.cameraPreview.drawDepth(f.stage);
+  assert.ok(Math.abs(f.stageMain.rotation - 3 * Math.PI / 4) < 1e-12);
+  assert.equal(f.background.filters[0].blur, 4);
+  assert.equal(portrait.filters, undefined);
+  assert.equal(other.filters[1].blur, 2);
+  f.cameraPreview.preview(shot, 1500);
+  f.cameraPreview.drawDepth(f.stage);
+  assert.ok(Math.abs(f.stageMain.rotation - 2 * Math.PI) < 1e-12);
+  assert.equal(f.background.filters[0].blur, 20);
+  assert.equal(other.filters[1].blur, 11);
+  f.cameraPreview.clearPreview();
+  f.cameraPreview.drawDepth(f.stage);
+  assert.equal(f.stageMain.rotation, 0);
+  assert.deepEqual(other.filters, [existingFilter]);
+});
+
+test('a cleared camera target drops its in-flight track without settling the outgoing sprite', () => {
+  const f = fixture();
+  const move = f.camera.setCamera(f.sentence(config({
+    scope: 'objects', targets: { background: true, figures: [] }, points: [point({ x: 0.25 })],
+  })));
+  f.WebGAL.gameplay.performController.performList.push(move);
+  move.startFunction();
+  f.cameraStage.updateCameraTarget('bg-main');
+  assert.equal(f.animations.size, 0);
+  assert.equal(f.background.x, 0);
+  assert.deepEqual(JSON.parse(f.state.GameVar.__WEBGAL_CAMERA).entries, []);
+  move.stopFunction();
+});
+
+test('setTransform starts a written axis at its live value and leaves an unwritten camera axis running', (t) => {
+  const f = fixture();
+  const previousPerformance = global.performance;
+  let now = 0;
+  global.performance = { now: () => now };
+  t.after(() => { global.performance = previousPerformance; });
+  const move = f.camera.setCamera(f.sentence(config({
+    scope: 'objects', targets: { background: true, figures: [] }, points: [point({ x: 0.25, y: 0.1 })],
+  })));
+  f.WebGAL.gameplay.performController.performList.push(move);
+  move.startFunction();
+  const track = Array.from(f.animations.values())[0].animation;
+  now = 250;
+  track.tickerFunc();
+  assert.equal(f.background.x, 125);
+  assert.equal(f.background.y, 100);
+  const { setTransform } = f.engine('Core/gameScripts/setTransform.ts');
+  setTransform({
+    command: f.commandType.setTransform, content: '{"position":{"x":300}}',
+    args: [{ key: 'target', value: 'bg-main' }],
+  });
+  assert.deepEqual(f.animationDefinitions[0].effects[0].position, { x: 125 });
+  now = 500;
+  track.tickerFunc();
+  assert.equal(f.background.x, 125);
+  assert.equal(f.background.y, 200);
+  const entry = JSON.parse(f.state.GameVar.__WEBGAL_CAMERA).entries[0];
+  assert.equal(entry.last.position.x, 300);
+  assert.equal(entry.last.position.y, 400);
+  move.stopFunction();
 });
 
 test('natural camera continue preserves entry performances while forced replacement consumes continue normally', (t) => {

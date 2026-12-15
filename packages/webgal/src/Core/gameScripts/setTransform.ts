@@ -2,6 +2,7 @@ import { ISentence } from '@/Core/controller/scene/sceneInterface';
 import { IPerform } from '@/Core/Modules/perform/performInterface';
 import { getBooleanArgByKey, getNumberArgByKey, getStringArgByKey } from '@/Core/util/getSentenceArg';
 import { IAnimationObject } from '@/Core/controller/stage/pixi/PixiController';
+import { getActiveStageCamera, updateCameraTarget } from '@/Core/controller/stage/pixi/cameraStage';
 import { logger } from '@/Core/util/logger';
 import { AnimationFrame, IUserAnimation } from '../Modules/animations';
 import { generateTransformAnimationObj } from '@/Core/controller/stage/pixi/animations/generateTransformAnimationObj';
@@ -25,7 +26,8 @@ export const setTransform = (sentence: ISentence): IPerform => {
   const target = getStringArgByKey(sentence, 'target') ?? '0';
   const keep = getBooleanArgByKey(sentence, 'keep') ?? false;
   const parallel = getBooleanArgByKey(sentence, 'parallel') ?? false;
-  const writeFullEffect = !parallel && !(getBooleanArgByKey(sentence, 'ignoreDefault') ?? false);
+  const track = getActiveStageCamera()?.cameraTrack?.(target);
+  const writeFullEffect = !track && !parallel && !(getBooleanArgByKey(sentence, 'ignoreDefault') ?? false);
 
   const performInitName = `animation-${target}`;
   const performName = parallel ? `${performInitName}#${animationName}` : performInitName;
@@ -33,8 +35,36 @@ export const setTransform = (sentence: ISentence): IPerform => {
   if (!parallel) WebGAL.gameplay.performController.unmountPerform(performInitName, true);
 
   const frame = parseSetTransformFrame(animationString);
+  const turn = frame?.rotation != null && Number.isFinite(frame.rotation);
   if (frame) {
     animationObj = generateTransformAnimationObj(target, frame, duration, ease, writeFullEffect);
+    if (track) {
+      const first = animationObj[0];
+      const live = WebGAL.gameplay.pixiStage?.getStageObjByKey(target)?.pixiContainer;
+      // The transform takes over only its explicit axes from the currently visible frame.
+      for (const key of ['position', 'scale'] as const) {
+        const axes = frame[key];
+        if (axes?.x == null && axes?.y == null) {
+          delete frame[key];
+          delete first[key];
+          continue;
+        }
+        if (!live) continue;
+        first[key] = { ...first[key] };
+        const current = key === 'scale' ? live.scale : live;
+        for (const axis of ['x', 'y'] as const) {
+          if (axes[axis] != null) first[key]![axis] = current[axis];
+        }
+      }
+      if (turn) first.rotation = live?.rotation ?? track.start.rotation ?? 0;
+      if (turn || frame.position || frame.scale) {
+        track.manual = {
+          position: { ...track.manual?.position, ...frame.position },
+          scale: { ...track.manual?.scale, ...frame.scale },
+          rotation: frame.rotation ?? track.manual?.rotation,
+        };
+      }
+    }
   } else {
     animationObj = [];
   }
@@ -43,6 +73,9 @@ export const setTransform = (sentence: ISentence): IPerform => {
   WebGAL.animationManager.addAnimation(newAnimation);
   const animationDuration = getAnimateDuration(animationName);
   const animationTimeline = applyAnimationEndState(animationName, target, writeDefault, writeFullEffect);
+  if (frame && (turn || (track && (frame.position || frame.scale)))) {
+    updateCameraTarget(target, undefined, track ? frame : { rotation: frame.rotation }, true);
+  }
   const key = `${target}-${animationName}-${animationDuration}`;
   let keepAnimationStopped = false;
   const startFunction = () => {

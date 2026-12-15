@@ -1,8 +1,9 @@
 import axios from 'axios';
 import { cameraGeometry, cameraSameGeometry } from 'webgal-parser/src/camera';
 import { DEFAULT_BG_OUT_DURATION } from '@/Core/constants';
+import { isGltfCharacterUrl } from '@/Core/Modules/gltf/gltfCharacter';
 import { Live2D, WebGAL } from '@/Core/WebGAL';
-import { getBooleanArgByKey, getNumberArgByKey, getStringArgByKey } from '@/Core/util/getSentenceArg';
+import { getBooleanArgByKey, getFigurePositionFromArgs, getNumberArgByKey, getStringArgByKey } from '@/Core/util/getSentenceArg';
 import type PixiStage from '@/Core/controller/stage/pixi/PixiController';
 import type { IStageObject } from '@/Core/controller/stage/pixi/PixiController';
 import { isOrdinaryCameraPlayback } from '@/Core/controller/stage/pixi/cameraStage';
@@ -17,13 +18,12 @@ function ordinaryStillImage(url: string): boolean {
   return typeof url === 'string' && !url.includes('{') && /\.(?:png|jpe?g|webp|svg)$/i.test(url);
 }
 
-type CrowdActor = { id: string; url: string; duration?: number };
+type CrowdActor = { id: string; url: string; duration?: number; loading?: Promise<CutModel>; taken?: boolean };
 
 function ordinaryCameraGroup(scene: IScene, index: number, limit = Infinity) {
   const names = new Set<string>();
   const figures = new Map<string, CrowdActor>();
   const images = new Set<string>();
-  let hasCamera = false;
   let hasStageMove = false;
   let hasHardBackground = false;
   let hardBackground = '';
@@ -48,25 +48,24 @@ function ordinaryCameraGroup(scene: IScene, index: number, limit = Infinity) {
       else stageCutBackground = line.content;
     }
     if (line.command === commandType.setCamera) {
-      hasCamera = true;
       if (/"scope"\s*:\s*"stage"/.test(line.content) && /"action"\s*:\s*"move"/.test(line.content)) hasStageMove = true;
     }
     if (line.command === commandType.changeFigure) {
-      const id = getStringArgByKey(line, 'id');
+      const id = getStringArgByKey(line, 'id') || 'fig-' + (getFigurePositionFromArgs(line) || 'center');
       const url = line.content;
       if (ordinaryStillImage(url)) images.add(url);
       else if (url && url !== 'none') stageCut = false;
-      if (id && !figures.has(id) && /\.model3\.json$/i.test(url) && !url.includes('{') &&
-          !getStringArgByKey(line, 'bounds') && !getStringArgByKey(line, 'enter') && !getBooleanArgByKey(line, 'clear')) {
+      if (url.endsWith('.json') && !url.includes('{') && !id.includes('{') && !isGltfCharacterUrl(url) &&
+          !getStringArgByKey(line, 'bounds') && !getBooleanArgByKey(line, 'clear')) {
         figures.set(id, { id, url, duration: getNumberArgByKey(line, 'enterDuration') ?? undefined });
-      }
+      } else figures.delete(id);
     }
     if (!getBooleanArgByKey(line, 'next')) break;
   }
-  if (!hasCamera) return;
   return {
     names: [...names],
-    figures: hasStageMove || hasHardBackground && names.size ? [...figures.values()] : [],
+    figures: [...figures.values()],
+    preload: hasStageMove || (hasHardBackground && names.size > 0),
     background: stillCut ? hardBackground : '',
     incoming: stageCut && names.size ? stageCutBackground : '',
     images: [...images],
@@ -117,7 +116,7 @@ interface CrowdEntry {
 }
 
 let crowdEntry: CrowdEntry | undefined;
-let pendingCut: object | undefined;
+let pendingCut: { finish: () => void } | undefined;
 let mountCut = false;
 let incomingBackground = '';
 let cutExitPose: { background: IStageObject; matrix: Matrix } | undefined;
@@ -146,19 +145,22 @@ function discardCrowdEntry() {
   if (entry) for (const model of entry.models.values()) model.destroy();
 }
 
-function prepareCrowdEntry(stage: PixiStage, scene: IScene, index: number, group: ReturnType<typeof ordinaryCameraGroup>) {
+function prepareCrowdEntry(stage: PixiStage, scene: IScene, index: number, group: ReturnType<typeof ordinaryCameraGroup>, entering = false) {
   if (crowdEntry?.scene === scene && crowdEntry.index === index) return crowdEntry;
   discardCrowdEntry();
-  if (!group?.figures.length || Live2D.isAvailable !== true) return;
-  const actors = group.figures.filter(({ id }) => !stage.getStageObjByKey(id));
+  if (!group?.figures.length || Live2D.isAvailable !== true || (!entering && !group.preload)) return;
+  const actors = group.figures.filter(({ id, url }) => stage.getStageObjByKey(id)?.sourceUrl !== url);
   const duration = actors[0]?.duration ?? 0;
-  if (actors.length < 2 || duration <= 0 || !actors.every((actor) => actor.duration === duration)) return;
+  if (!actors.length || (!entering && (actors.length < 2 || duration <= 0 || !actors.every((actor) => actor.duration === duration)))) return;
   const entry: CrowdEntry = { scene, index, actors, models: new Map(), ready: false, mounting: false };
   crowdEntry = entry;
-  entry.pending = Promise.all(actors.map(async ({ id, url }) => {
+  entry.pending = Promise.all(actors.map(async (actor) => {
+    const { id, url } = actor;
     if (!stage.assetLoader.resources[url]) await new Promise<void>((resolve) => stage.loadAsset(url, resolve));
     if (crowdEntry !== entry) return;
-    const model = await loadCameraCutLive2d(stage, url, [0, 0, 0, 0], true);
+    actor.loading = loadCameraCutLive2d(stage, url, [0, 0, 0, 0], true);
+    const model = await actor.loading;
+    if (actor.taken) return;
     if (crowdEntry === entry) entry.models.set(id, model);
     else model.destroy();
   })).then(() => { entry.ready = entry.models.size === actors.length; }, () => {
@@ -167,21 +169,31 @@ function prepareCrowdEntry(stage: PixiStage, scene: IScene, index: number, group
   return entry;
 }
 
-export function takeCameraCutModel(id: string, url: string, bounds: Bounds): CutModel | undefined {
+export function takeCameraCutModel(id: string, url: string, bounds: Bounds): CutModel | Promise<CutModel> | undefined {
   const entry = crowdEntry;
-  if (!entry?.mounting || !entry.actors.some((actor) => actor.id === id && actor.url === url) || bounds.some(Boolean)) return;
+  const actor = entry?.mounting && entry.actors.find((item) => item.id === id && item.url === url);
+  if (!entry || !actor || actor.taken || bounds.some(Boolean) || !actor.loading) return;
+  actor.taken = true;
   const model = entry.models.get(id);
   if (model) {
     entry.models.delete(id);
     model.autoUpdate = true;
+    return model;
   }
-  return model;
+  return actor.loading.then((loaded) => {
+    loaded.autoUpdate = true;
+    return loaded;
+  });
 }
 
 export function cancelOrdinaryCameraCut() {
   pendingCut = undefined;
   cutExitPose = undefined;
   discardCrowdEntry();
+}
+
+export function finishOrdinaryCameraCut() {
+  pendingCut?.finish();
 }
 
 export function isOrdinaryCameraCutPending() {
@@ -230,13 +242,20 @@ export function applyCameraCutExitPose() {
 export async function advanceOrdinaryCameraCut(advance: () => void | Promise<void>) {
   const { sceneData: data } = WebGAL.sceneManager;
   const stage = WebGAL.gameplay.pixiStage;
-  if (!isOrdinaryCameraPlayback() || !stage) return advance();
+  if (!isOrdinaryCameraPlayback() || !stage || WebGAL.gameplay.isFastPreview || WebGAL.gameplay.fastInterval !== null) {
+    discardCrowdEntry();
+    return advance();
+  }
+  if (WebGAL.gameplay.autoTimeout !== null) {
+    clearTimeout(WebGAL.gameplay.autoTimeout);
+    WebGAL.gameplay.autoTimeout = null;
+  }
   if (pendingCut) return;
   const scene = data.currentScene;
   const index = data.currentSentenceId;
   const group = ordinaryCameraGroup(scene, index);
   const animationReady = prepareCutAnimations(group);
-  const crowd = prepareCrowdEntry(stage, scene, index, group);
+  const crowd = prepareCrowdEntry(stage, scene, index, group, true);
   const previous = WebGAL.stageManager.getViewStageState().bgName;
   const urls = group?.background && group.background !== previous ? [group.background, ...group.images] : undefined;
   const incoming = group?.incoming && group.incoming !== previous ? group.incoming : '';
@@ -251,7 +270,7 @@ export async function advanceOrdinaryCameraCut(advance: () => void | Promise<voi
   const commit = async () => {
     mountCut = Boolean(urls);
     incomingBackground = incoming;
-    if (crowd?.ready) crowd.mounting = true;
+    if (crowd) crowd.mounting = true;
     try { await advanceAndPrepare(); } finally {
       mountCut = false;
       incomingBackground = '';
@@ -260,10 +279,11 @@ export async function advanceOrdinaryCameraCut(advance: () => void | Promise<voi
   };
   const missing = (urls ?? [incoming]).filter((url) => url && !stage.assetLoader.resources[url]?.texture);
   if (!missing.length && !animationReady && (!crowd || crowd.ready)) return commit();
-  const pending = {};
-  pendingCut = pending;
+  let pending!: { finish: () => void };
   await new Promise<void>((resolve) => {
     const finish = () => { clearTimeout(timeout); resolve(); };
+    pending = { finish };
+    pendingCut = pending;
     const timeout = setTimeout(finish, 5000);
     void Promise.all([animationReady, crowd?.pending, ...missing.map((url) => new Promise<void>((loaded) => stage.loadAsset(url, loaded)))])
       .then(async () => {
@@ -281,4 +301,5 @@ export async function advanceOrdinaryCameraCut(advance: () => void | Promise<voi
   pendingCut = undefined;
   if (data.currentScene === scene && data.currentSentenceId === index && !WebGAL.sceneManager.lockSceneWrite &&
       !webgalStore.getState().GUI.showTitle) await commit();
+  else if (crowdEntry === crowd) discardCrowdEntry();
 }

@@ -51,7 +51,8 @@ export function generateTimelineObj(
       onUpdate: (updateValue) => {
         if (container && !container.destroyed) {
           const { scaleX, scaleY, x, y, ...appearance } = updateValue;
-          const val = timeline.cameraGeometry ? appearance : { ...appearance, x, y };
+          const val: { rotation?: number; x?: number; y?: number } = timeline.cameraGeometry ? appearance : { ...appearance, x, y };
+          if (timeline.cameraRotation) delete val.rotation;
           // @ts-ignore
           PixiStage.assignTransform(container, omitBy(val, isUndefined));
           // 因为 popmotion 不能用嵌套，scale 要手动设置
@@ -74,6 +75,7 @@ export function generateTimelineObj(
     if (target?.pixiContainer && !target.pixiContainer.destroyed) {
       // 不能赋值到 position，因为 x 和 y 被 WebGALPixiContainer 代理，而 position 属性没有代理
       const { position, scale, ...state } = getStartStateEffect();
+      if (timeline.cameraRotation) delete state.rotation;
       const assignValue = omitBy(timeline.cameraGeometry ? state : { x: position?.x, y: position?.y, ...state }, isUndefined);
       // @ts-ignore
       PixiStage.assignTransform(target?.pixiContainer, assignValue);
@@ -98,6 +100,7 @@ export function generateTimelineObj(
       // 不能赋值到 position，因为 x 和 y 被 WebGALPixiContainer 代理，而 position 属性没有代理
       // 不能赋值到 position，因为 x 和 y 被 WebGALPixiContainer 代理，而 position 属性没有代理
       const { position, scale, ...state } = getEndStateEffect();
+      if (timeline.cameraRotation) delete state.rotation;
       const assignValue = omitBy(timeline.cameraGeometry ? state : { x: position?.x, y: position?.y, ...state }, isUndefined);
       // @ts-ignore
       PixiStage.assignTransform(target?.pixiContainer, assignValue);

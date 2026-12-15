@@ -98,6 +98,7 @@ export class GltfCharacterRuntime {
     this.expression = initial.expression;
     this.focus = initial.focus && { ...initial.focus };
   }
+  public get portraitSource() { return this.character; }
   public get canvas(): HTMLCanvasElement {
     return this.character.canvas;
   }

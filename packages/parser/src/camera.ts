@@ -1,9 +1,10 @@
 type Point = { x: number; y: number };
-type GeometryInput = { position?: Partial<Point>; scale?: Partial<Point> };
+export type CameraAxes = { position?: Partial<Point>; scale?: Partial<Point>; rotation?: number };
 export type CameraSize = { width: number; height: number };
-export type CameraGeometry = { position: Point; scale: Point };
+export type CameraGeometry = { position: Point; scale: Point; rotation?: number };
 export type CameraEase = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut';
-export type CameraAdjustment = { offsetX: number; offsetY: number; scaleX: number; scaleY: number };
+export type CameraAdjustment = { offsetX: number; offsetY: number; scaleX: number; scaleY: number; rotation?: number };
+export type CameraDepth = { id: string; bg: number; others: number; all?: true; blurIds?: string[]; focusIds?: string[] };
 
 export interface CameraPose extends Point {
   zoom: number;
@@ -11,9 +12,10 @@ export interface CameraPose extends Point {
   zoomY?: number;
   offsetX?: number;
   offsetY?: number;
+  rotation?: number;
 }
 
-type CameraFullPose = Required<CameraPose>;
+type CameraFullPose = Required<Omit<CameraPose, 'rotation'>> & Pick<CameraPose, 'rotation'>;
 
 export interface CameraPoint extends CameraFullPose {
   duration: number;
@@ -21,6 +23,7 @@ export interface CameraPoint extends CameraFullPose {
   target: string;
   height: number;
   objects?: Record<string, CameraAdjustment>;
+  depth?: CameraDepth;
 }
 
 export interface CameraConfig {
@@ -39,7 +42,7 @@ export interface CameraObject {
   source: string;
   kind: 'stage' | 'background' | 'figure';
   anchor: Point;
-  transform?: GeometryInput;
+  transform?: CameraAxes;
 }
 
 export type CameraFrame = CameraGeometry & { duration: number };
@@ -53,9 +56,11 @@ export interface CameraTrack {
   frames: CameraFrame[];
   last: CameraGeometry;
   poses: CameraPose[];
+  rotates: boolean;
+  manual?: CameraAxes;
 }
 
-interface CameraEntry {
+export interface CameraEntry {
   target: string;
   source: string;
   anchor: Point;
@@ -69,6 +74,7 @@ interface CameraEntry {
 export interface CameraPack {
   version: 1;
   entries: CameraEntry[];
+  depth?: CameraDepth;
 }
 
 export interface CameraPlan {
@@ -78,6 +84,8 @@ export interface CameraPlan {
   pack: CameraPack;
   poses: CameraFullPose[];
   size: CameraSize;
+  previousDepth?: CameraDepth;
+  hasDepth: boolean;
 }
 
 const identityPose: CameraFullPose = { zoom: 1, zoomX: 1, zoomY: 1, offsetX: 0, offsetY: 0, x: 0.5, y: 0.5 };
@@ -94,13 +102,14 @@ function record(value: unknown, message: string): Record<string, unknown> {
 function normalizeAdjustment(value: unknown = {}): CameraAdjustment {
   const input = record(value, '独立对象参数无效');
   const adjustment = {
+    ...(input.rotation !== undefined ? { rotation: input.rotation } : {}),
     offsetX: input.offsetX ?? 0, offsetY: input.offsetY ?? 0,
     scaleX: input.scaleX ?? 1, scaleY: input.scaleY ?? 1,
   } as CameraAdjustment;
-  if (!Object.values(adjustment).every(Number.isFinite) ||
+  if (!Object.values(adjustment).every(Number.isFinite) || Math.abs(adjustment.rotation ?? 0) > 7200000 ||
       Math.abs(adjustment.offsetX) > 1000000 || Math.abs(adjustment.offsetY) > 1000000 ||
       adjustment.scaleX < 0.01 || adjustment.scaleX > 100 || adjustment.scaleY < 0.01 || adjustment.scaleY > 100) {
-    throw new Error('独立对象移动或缩放超出范围');
+    throw new Error('独立对象移动、旋转或缩放超出范围');
   }
   return adjustment;
 }
@@ -146,6 +155,18 @@ export function normalizeCameraConfig(value: unknown): CameraConfig {
       zoom: p.zoom, zoomX, zoomY, offsetX, offsetY, x: p.x, y: p.y,
       duration: Math.round(p.duration), focus: p.focus, target: p.target, height: p.height,
     };
+    if (p.rotation !== undefined) {
+      if (!Number.isFinite(p.rotation) || Math.abs(p.rotation) > 3600000) throw new Error('旋转角度超出范围');
+      point.rotation = p.rotation;
+    }
+    const depth = p.depth;
+    if (depth && typeof depth.id === 'string' && Number.isFinite(depth.bg) && Number.isFinite(depth.others)) {
+      point.depth = {
+        id: depth.id, bg: Math.min(30, Math.max(0, depth.bg)), others: Math.min(30, Math.max(0, depth.others)),
+        ...(depth.all === true ? { all: true } : Array.isArray(depth.blurIds) ? { blurIds: depth.blurIds }
+          : Array.isArray(depth.focusIds) ? { focusIds: depth.focusIds } : {}),
+      };
+    }
     if (p.objects !== undefined) {
       const objects = Object.entries(record(p.objects, '独立运镜对象无效'));
       if (objects.length > 128) throw new Error('独立运镜对象无效');
@@ -177,18 +198,19 @@ function getCameraDuration(config: CameraConfig): number {
   return config.points.reduce((duration, point) => duration + point.duration, 0);
 }
 
-export function cameraGeometry(transform?: GeometryInput): CameraGeometry {
+export function cameraGeometry(transform?: CameraAxes): CameraGeometry {
   const number = (value: number | undefined, fallback: number) => Number.isFinite(value) ? value! : fallback;
   return {
+    ...(transform?.rotation !== undefined ? { rotation: number(transform.rotation, 0) } : {}),
     position: { x: number(transform?.position?.x, 0), y: number(transform?.position?.y, 0) },
     scale: { x: number(transform?.scale?.x, 1), y: number(transform?.scale?.y, 1) },
   };
 }
 
-export function cameraSameGeometry(first?: GeometryInput, second?: GeometryInput): boolean {
+export function cameraSameGeometry(first?: CameraAxes, second?: CameraAxes): boolean {
   const a = cameraGeometry(first);
   const b = cameraGeometry(second);
-  return (['position', 'scale'] as const).every((key) =>
+  return Math.abs((a.rotation || 0) - (b.rotation || 0)) < 0.000001 && (['position', 'scale'] as const).every((key) =>
     Math.abs(a[key].x - b[key].x) < 0.00001 && Math.abs(a[key].y - b[key].y) < 0.00001,
   );
 }
@@ -197,6 +219,7 @@ export function cameraPoseGeometry(base: CameraGeometry, anchor: Point, pose: Ca
   const zoomX = pose.zoomX ?? pose.zoom;
   const zoomY = pose.zoomY ?? pose.zoom;
   return {
+    ...(base.rotation != null || pose.rotation ? { rotation: (base.rotation || 0) + (pose.rotation || 0) * Math.PI / 180 } : {}),
     position: {
       x: zoomX * (anchor.x + base.position.x - pose.x * size.width) + size.width / 2 - anchor.x + (pose.offsetX || 0),
       y: zoomY * (anchor.y + base.position.y - pose.y * size.height) + size.height / 2 - anchor.y + (pose.offsetY || 0),
@@ -209,6 +232,7 @@ function inverseGeometry(current: CameraGeometry, anchor: Point, pose: CameraPos
   const zoomX = pose.zoomX ?? pose.zoom;
   const zoomY = pose.zoomY ?? pose.zoom;
   return {
+    ...(current.rotation != null || pose.rotation ? { rotation: (current.rotation || 0) - (pose.rotation || 0) * Math.PI / 180 } : {}),
     position: {
       x: pose.x * size.width + (anchor.x + current.position.x - size.width / 2 - (pose.offsetX || 0)) / zoomX - anchor.x,
       y: pose.y * size.height + (anchor.y + current.position.y - size.height / 2 - (pose.offsetY || 0)) / zoomY - anchor.y,
@@ -226,7 +250,8 @@ export function cameraObjectPose(
   const zoomX = zx * a.scaleX;
   const zoomY = zy * a.scaleY;
   return {
-    ...pose, zoom: Math.sqrt(zoomX * zoomY), zoomX, zoomY,
+    ...pose, ...(a.rotation != null ? { rotation: (pose.rotation || 0) + a.rotation } : {}),
+    zoom: Math.sqrt(zoomX * zoomY), zoomX, zoomY,
     offsetX: (pose.offsetX || 0) + zx * a.offsetX + zx * (1 - a.scaleX) * (anchor.x + base.position.x - pose.x * size.width),
     offsetY: (pose.offsetY || 0) + zy * a.offsetY + zy * (1 - a.scaleY) * (anchor.y + base.position.y - pose.y * size.height),
   };
@@ -306,6 +331,7 @@ export function planCamera(
     const base = inverseGeometry(current, old.anchor, old.groupPose ?? old.pose, size);
     if (old.groupPose) {
       const adjustment = normalizeAdjustment(old.adjustment);
+      if (adjustment.rotation) base.rotation = (base.rotation || 0) - adjustment.rotation * Math.PI / 180;
       base.position.x -= adjustment.offsetX;
       base.position.y -= adjustment.offsetY;
       base.scale.x /= adjustment.scaleX;
@@ -315,13 +341,14 @@ export function planCamera(
   };
   const baselines = new Map(objects.map((object) => [object.target, baselineFor(object)]));
   const poses = config.points.map((point): CameraFullPose => {
-    const { x, y, zoom, zoomX, zoomY, offsetX, offsetY } = point;
+    const { x, y, zoom, zoomX, zoomY, offsetX, offsetY, rotation } = point;
+    const pose = { ...(rotation !== undefined ? { rotation } : {}), zoom, zoomX, zoomY, offsetX, offsetY };
     const actor = point.focus === 'figure' ? active.get(point.target) : undefined;
     const baseline = actor && baselines.get(actor.target);
-    if (!actor || !baseline) return { zoom, zoomX, zoomY, offsetX, offsetY, x, y };
+    if (!actor || !baseline) return { ...pose, x, y };
     const focus = resolveFocus?.(actor, baseline, point.height);
     return {
-      zoom, zoomX, zoomY, offsetX, offsetY,
+      ...pose,
       x: (focus?.x ?? (actor.anchor.x + baseline.position.x)) / size.width,
       y: focus ? focus.y / size.height : y,
     };
@@ -356,13 +383,20 @@ export function planCamera(
         } : {}),
       });
     }
-    return { target, kind, source, anchor: cameraClone(anchor), base, start, frames, last, poses: objectPoses };
+    const rotates = frames.some((frame) => (frame.rotation || 0) !== (base.rotation || 0));
+    if (rotates) last.rotation ??= 0;
+    return { target, kind, source, anchor: cameraClone(anchor), base, start, frames, last, poses: objectPoses, rotates };
   });
   if (nextEntries.length > 128) throw new Error('运镜对象超过 128 个');
-  return { config, duration, tracks, pack: { version: 1, entries: nextEntries }, poses, size };
+  const depth = config.action === 'capture' ? pack.depth : config.action === 'move' ? config.points.at(-1)?.depth : undefined;
+  return {
+    config, duration, tracks, pack: { version: 1, entries: nextEntries, ...(depth ? { depth } : {}) }, poses, size,
+    previousDepth: pack.depth,
+    hasDepth: Boolean(pack.depth) || config.points.some((point) => point.depth),
+  };
 }
 
-function easeCamera(t: number, ease: CameraEase): number {
+export function easeCamera(t: number, ease: CameraEase): number {
   if (ease === 'easeIn') return t * t;
   if (ease === 'easeOut') return 1 - (1 - t) * (1 - t);
   if (ease === 'easeInOut') return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
@@ -378,6 +412,7 @@ export function sampleCameraTrack(frames: CameraFrame[], time: number, ease: Cam
       const t = easeCamera(Math.max(0, (time - elapsed) / frame.duration), ease);
       const mix = (a: number, b: number) => a + (b - a) * t;
       return {
+        ...(previous.rotation != null || frame.rotation != null ? { rotation: mix(previous.rotation || 0, frame.rotation || 0) } : {}),
         position: { x: mix(previous.position.x, frame.position.x), y: mix(previous.position.y, frame.position.y) },
         scale: { x: mix(previous.scale.x, frame.scale.x), y: mix(previous.scale.y, frame.scale.y) },
       };

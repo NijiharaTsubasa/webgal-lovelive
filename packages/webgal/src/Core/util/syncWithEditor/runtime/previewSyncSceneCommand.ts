@@ -1,4 +1,5 @@
 import { webgalStore } from '@/store/store';
+import { normalizeCameraConfig } from 'webgal-parser/src/camera';
 import { setVisibility } from '@/store/GUIReducer';
 import { WebGAL } from '@/Core/WebGAL';
 import { resetStage } from '@/Core/controller/stage/resetStage';
@@ -8,7 +9,9 @@ import { stopFast } from '@/Core/controller/gamePlay/fastSkip';
 import { sceneParser } from '@/Core/parser/sceneParser';
 import { logger } from '@/Core/util/logger';
 import { commandType, ISentence } from '@/Core/controller/scene/sceneInterface';
-import { isCameraOfflineExport, isOrdinaryCameraPlayback, prepareCameraStageForPreview } from '@/Core/controller/stage/pixi/cameraStage';
+import {
+  isCameraOfflineExport, isOrdinaryCameraPlayback, prepareCameraStageForPreview, readCameraStage,
+} from '@/Core/controller/stage/pixi/cameraStage';
 import { prepareOrdinaryCameraAnimations } from '@/Core/controller/gamePlay/ordinaryCameraCut';
 import { setCameraFastPreviewTarget } from '@/Core/gameScripts/setCamera';
 import { setHandheldFastPreviewTarget } from '@/Core/gameScripts/setHandheld';
@@ -138,6 +141,22 @@ export async function runFastPreview(
   const needsCameraGeometry = offlineExportHost?.shouldRenderGltfFrames?.() !== false && (
     options.stopBeforeTarget || (settleMode === 'immediate' && (embeddedPreview || isCameraOfflineExport()))
   );
+  const cameraEditor = !isCameraOfflineExport() && (options.stopBeforeTarget || isOrdinaryCameraPlayback());
+  const needsGeometryAt = (id: number) => {
+    const sentence = WebGAL.sceneManager.sceneData.currentScene.sentenceList[id];
+    if (sentence?.command !== commandType.setCamera) return false;
+    if (needsCameraGeometry) return true;
+    if (!isOrdinaryCameraPlayback()) return false;
+    try {
+      const config = normalizeCameraConfig(sentence.content);
+      if (config.action !== 'move') return false;
+      const { objects } = readCameraStage();
+      return config.points.some((point) => point.focus === 'figure' &&
+        objects.some((object) => object.kind === 'figure' && object.target === point.target));
+    } catch {
+      return false;
+    }
+  };
 
   const runBeforeTargetScriptExecute = (sceneName: string, nextSentenceId: number) => {
     if (
@@ -166,8 +185,9 @@ export async function runFastPreview(
       const prevSentenceId = WebGAL.sceneManager.sceneData.currentSentenceId;
       const prevSceneName = WebGAL.sceneManager.sceneData.currentScene.sceneName;
       const assetWaitStarted = performance.now();
-      if (needsCameraGeometry && isCameraAt(prevSentenceId)) {
-        await prepareCameraStageForPreview(isLatest, WebGAL.sceneManager.sceneData.currentScene.sentenceList[prevSentenceId].content);
+      if (needsGeometryAt(prevSentenceId)) {
+        await prepareCameraStageForPreview(isLatest,
+          WebGAL.sceneManager.sceneData.currentScene.sentenceList[prevSentenceId].content, cameraEditor);
       }
       if (isOrdinaryCameraPlayback()) {
         const limit = options.stopBeforeTarget && prevSceneName === currentSceneName ? targetSentenceId : Infinity;
@@ -182,7 +202,7 @@ export async function runFastPreview(
           scriptExecution: {
             shouldStopBeforeSentence: ({ sceneName, sentenceId }) => {
               if (options.stopBeforeTarget && sceneName === currentSceneName && sentenceId >= targetSentenceId) return true;
-              cameraPending = Boolean(needsCameraGeometry && isCameraAt(sentenceId) &&
+              cameraPending = Boolean(needsGeometryAt(sentenceId) &&
                 (sceneName !== prevSceneName || sentenceId !== prevSentenceId));
               return cameraPending;
             },
@@ -309,10 +329,6 @@ function resolveStopSentenceId(sentenceId: number): number {
   }
 
   return stopSentenceId;
-}
-
-function isCameraAt(sentenceId: number): boolean {
-  return WebGAL.sceneManager.sceneData.currentScene.sentenceList[sentenceId]?.command === commandType.setCamera;
 }
 
 function shouldContinueFastPreview(sentenceId: number, currentSceneName: string, baseSceneStackDepth: number): boolean {

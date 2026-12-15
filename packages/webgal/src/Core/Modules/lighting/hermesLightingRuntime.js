@@ -1,8 +1,10 @@
 /* Hermes Lighting 2.12.1 from Northwind MyGO 3.2.1.
- * Source SHA-256: 7b613bae7b86f5ae8d0a48818b975ac45febce60fd7ed14362db1b18e54d1db5.
+ * Source SHA-256: 787046d7546b60d59d51f35d68936e163f68deee64006bd937c700e25d97ef77.
  * Renderer math and shaders are sourced from the original runtime. The host
  * adapter supplies Pixi, stage lifecycle and the LoveLive glTF texture revisions.
  */
+import { portraitEyes } from './portraitEyes.js';
+
 export function createHermesLighting(engine, PIXI, offlineHost) {
   const KEY = '__HERMES_LIGHTING';
   const PREFIX = 'HLS1_';
@@ -16,7 +18,7 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
     enter:{enabled:true,duration:800},exit:{enabled:true,duration:500},
     quality: 'high',targets:{figures:'all',background:false,shadowOnBackground:false},lights:[] });
   const clamp = (n, low, high, fallback) => Number.isFinite(Number(n)) ? Math.min(high, Math.max(low, Number(n))) : fallback;
-  const AUTHOR_LIMITS={rayDensity:[0,20],rayLength:[0.1,20],rayPhase:[0,0.85],rayContact:[0,1],rayParallel:[0,40],rayAirStart:[0,20],raySurface:[0,20],rayAimX:[-4,5],rayAimY:[-4,5],rayNoise:[0,1],rayVeil:[0,1],rayPattern:[0,1],rayFrequency:[2,200],rayContrast:[0.2,20],rayWidth:[0.1,0.9],raySoft:[0,1],goboX:[-4,4],goboY:[-4,4],goboAngle:[-36000,36000],goboSoft:[0,30],rayAperture:[.005,64],goboScale:[0.05,20],goboStrength:[0,1],areaAspect:[.2,32],shadowDirection:[-36000,36000],shadowDistance:[0,12],shadowScale:[.1,16],shadowGroundLength:[.05,16],shadowGroundFlatten:[.02,1],shadowGroundDirection:[-36000,36000],intensity:[-200,200],radius:[.005,80],x:[-4,5],y:[-4,5],z:[-20,20],angle:[-89,89],direction:[-36000,36000],cone:[1,179],rim:[-16,16],shadow:[0,16],softness:[0,1200],depth:[-.5,16],wrap:[0,4],rays:[0,20],ambient:[-16,32],temperature:[-16,16],strength:[-40,40],rayZIndex:[0,1000],chamferGlow:[0,4],chamferWidth:[0,64],chamferBlur:[0,8]};
+  const AUTHOR_LIMITS={rayDensity:[0,20],rayLength:[0.1,20],rayPhase:[0,0.85],rayContact:[0,1],rayParallel:[0,40],rayAirStart:[0,20],raySurface:[0,20],rayAimX:[-4,5],rayAimY:[-4,5],rayNoise:[0,1],rayVeil:[0,1],rayPattern:[0,1],rayFrequency:[2,200],rayContrast:[0.2,20],rayWidth:[0.1,0.9],raySoft:[0,1],goboX:[-4,4],goboY:[-4,4],goboAngle:[-36000,36000],goboSoft:[0,30],rayAperture:[.005,64],goboScale:[0.05,20],goboStrength:[0,1],areaAspect:[.2,32],shadowDirection:[-36000,36000],shadowDistance:[0,12],shadowScale:[.1,16],shadowGroundLength:[.05,16],shadowGroundFlatten:[.02,1],shadowGroundDirection:[-36000,36000],intensity:[-200,200],radius:[.005,80],x:[-4,5],y:[-4,5],z:[-20,20],angle:[-89,89],direction:[-36000,36000],cone:[1,179],rim:[-16,16],shadow:[0,16],softness:[0,1200],depth:[-.5,16],wrap:[0,4],rays:[0,20],ambient:[-16,32],temperature:[-16,16],strength:[-40,40],rayZIndex:[0,1000],portrait:[0,2],chamferGlow:[0,4],chamferWidth:[0,64],chamferBlur:[0,8]};
   const copy = v => JSON.parse(JSON.stringify(v));
   function legacyRayAperture(l){
     const stage=engine?.gameplay?.pixiStage,aspect=stage?.stageWidth>0&&stage?.stageHeight>0?stage.stageWidth/stage.stageHeight:16/9;
@@ -95,10 +97,12 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
       exit:{enabled:exit.enabled!==false,duration:clamp(exit.duration,0,600000,500)},
       quality: ['high', 'balanced', 'low'].includes(c.quality) ? c.quality : 'high',
       targets:sanitizeTargets(c.targets),
-      lights: (Array.isArray(c.lights) ? c.lights : DEFAULT.lights).slice(0, MAX_LIGHTS).map((value, i) => {
+      lights: (Array.isArray(c.lights) ? c.lights : DEFAULT.lights).slice(0, MAX_LIGHTS).map((value, i, list) => {
         const l=value && typeof value==='object'?value:{};
+        let id=typeof l.id==='string'?l.id:'';
+        if(!id){id='light-'+(i+1);while(list.some(v=>v?.id===id))id+='-';}
         return {
-        id: typeof l.id === 'string' && l.id ? l.id : 'light-' + (i + 1), enabled: l.enabled !== false,
+        id, enabled: l.enabled !== false,
         ...(l.targets && typeof l.targets==='object'?{targets:sanitizeTargets(l.targets)}:{}),
         type:['point','directional','spot','area','disk','tube','window','ambient'].includes(l.type)?l.type:'point',
         windowBars:Math.round(clamp(l.windowBars,1,48,3)),windowOpen:clamp(l.windowOpen,.1,.95,.65),
@@ -111,7 +115,7 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
         color: /^#[a-f\d]{6}$/i.test(l.color || '') ? l.color.toLowerCase() : '#ffd7ac',
         intensity: clamp(l.intensity, -200, 200, 0.075), radius: clamp(l.radius, 0.005, 80, 1.05),
         shadow: clamp(l.shadow, 0, 16, 0.55), softness: clamp(l.softness, 0, 1200, 18),
-        depth: clamp(l.depth, -0.5, 16, 0.16), rim: clamp(l.rim, -16, 16, 0.25), rayZIndex:clamp(l.rayZIndex,0,1000,1.8),chamferGlow:clamp(l.chamferGlow,0,4,0),chamferWidth:clamp(l.chamferWidth,0,64,6),chamferBlur:clamp(l.chamferBlur,0,8,1.5),
+        depth: clamp(l.depth, -0.5, 16, 0.16), rim: clamp(l.rim, -16, 16, 0.25), rayZIndex:clamp(l.rayZIndex,0,1000,1.8),portrait:clamp(l.portrait,0,2,0),chamferGlow:clamp(l.chamferGlow,0,4,0),chamferWidth:clamp(l.chamferWidth,0,64,6),chamferBlur:clamp(l.chamferBlur,0,8,1.5),
         wrap:clamp(l.wrap,0,4,l.type!=='ambient' && Number(l.rim??.25)>0?.12:0),
         rays:clamp(l.rays,0,20,0),
         rayMode:["legacy", "sun", "radial", "parallel", "spot", "projector", "street", "soft"].includes(l.rayMode)?l.rayMode:'legacy',rayDensity:clamp(l.rayDensity,0,20,0.8),rayLength:clamp(l.rayLength,0.1,20,1.8),rayPhase:clamp(l.rayPhase,0,0.85,0.4),rayContact:clamp(l.rayContact,0,1,0.15),rayParallel:clamp(l.rayParallel,0,40,2.4),rayAirStart:clamp(l.rayAirStart,0,20,0.15),raySurface:clamp(l.raySurface,0,20,0.9),rayAimX:clamp(l.rayAimX,-4,5,0.52),rayAimY:clamp(l.rayAimY,-4,5,0.5),rayNoise:clamp(l.rayNoise,0,1,0.25),rayVeil:clamp(l.rayVeil,0,1,0.08),rayPattern:clamp(l.rayPattern,0,1,0.9),rayFrequency:clamp(l.rayFrequency,2,200,12),rayContrast:clamp(l.rayContrast,0.2,20,1.2),rayWidth:clamp(l.rayWidth,0.1,0.9,0.55),raySoft:clamp(l.raySoft,0,1,0.005),goboX:clamp(l.goboX,-4,4,0),goboY:clamp(l.goboY,-4,4,0),goboAngle:clamp(l.goboAngle,-36000,36000,0),goboSoft:clamp(l.goboSoft,0,30,1.5),
@@ -409,11 +413,23 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
       vec4 previous=texture2D(uSampler,vTextureCoord);
       vec2 p=stagePoint();
       vec3 energy=priorEnergy(previous)+originalLinear(base)*base.a*lightGain(p);
+      vec3 lens=vec3(0.);
+      for(int i=0;i<8;i++){
+        if(uChamfer[i].w<=0.||uLightData[i].x<=0.)continue;
+        vec2 ray=(p-uLightPos[i])/max(uLightData[i].y,1.);
+        float r=dot(ray,ray);
+        vec2 opticalAxis=(.5*uStageSize-uLightPos[i])/max(uLightData[i].y,1.);
+        float d=length(ray-opticalAxis*1.03),spark=length(ray-opticalAxis*.31);
+        vec3 glass=vec3(.023,.029,.11)*(1.-smoothstep(.020,.037,d))+vec3(.21,.23,.42)*(1.-smoothstep(.007,.011,spark));
+        lens+=base.a*uChamfer[i].w*uLightData[i].x*(uLightColor[i]*( .074/(1.+r*112.)+.157/(1.+r*990.))+glass*.072);
+      }
       gl_FragColor=accumulatedOutput(energy,base.a,base);
+      if(uLastPass>.5&&lens.r>0.)gl_FragColor.rgb=min(vec3(base.a),gl_FragColor.rgb*(1.-min(.17,lens.r*.54))+lens);
     }
   `;
   const rayCompositeShader=common+accumulation+`
     uniform sampler2D uRayTexture;
+    uniform vec4 inputClamp;
     uniform vec4 uRayFrame;
     void main(){
       vec3 light=max(vec3(0.0),decodeEnergy(texture2D(uRayTexture,clamp((stagePoint()-uRayFrame.xy)/uRayFrame.zw,vec2(0.0),vec2(1.0))).rgb));
@@ -422,7 +438,7 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
       // SCREEN blends in display space. Gamma-encoding very small scattering
       // values before this blend raised nearly empty air into a milky veil.
       vec3 color=vec3(1.0)-exp(-light*2.1);
-      float sceneAlpha=texture2D(uSampler,vTextureCoord).a;
+      float sceneAlpha=texture2D(uSampler,clamp(vTextureCoord,inputClamp.xy,inputClamp.zw)).a;
       gl_FragColor=vec4(color*sceneAlpha,0.0);
     }
   `;
@@ -450,6 +466,7 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
     uniform float uHaloSamples;
     `+portraitAlphaShader+`
     float figureAlpha(vec2 uv){return portraitAlpha(uv);}
+    uniform vec4 uPortraitEyes;
     uniform sampler2D uSculptField;
     uniform vec2 uSculptStep;
     float sculptAlpha(vec2 uv){
@@ -470,6 +487,20 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
         vec2 direction=normalize((uStageToWorld*vec3(lamp,0.0)).xy+vec2(.0001));
         float hemi=step(6.5,uLightKind[i].x);
         float form=mix(clamp(.90+.25*dot(normal.xy,direction),.70,1.15),1.0,hemi);
+        if(uChamfer[i].w>0.0){
+          float side=dot(normal.xy,direction);
+          float turn=clamp(.78*side,-.49,.48);
+          if(uPortraitEyes.w>0.0){
+            vec2 h=(outputFrame.xy+vTextureCoord*inputSize.xy-uPortraitEyes.xy)*uPortraitEyes.zw;
+            vec2 head=h*vec2(.91,.675);
+            float mask=1.0-smoothstep(.56,1.38,dot(head,head));
+            vec2 body=vec2(h.x*.45,(h.y-2.48)*.31);
+            float roll=dot(clamp(mix(body,head,mask),-1.,1.),direction);
+            float jaw=(1.0-smoothstep(.48,.91,abs(h.x)))*smoothstep(.74,1.14,h.y)*(1.-smoothstep(1.14,1.55,h.y));
+            turn+=.44*roll-.29*(1.-smoothstep(-.64,-.17,roll))-.245*jaw;
+          }
+          form*=max(.14,1.+turn*uChamfer[i].w);
+        }
         float face=mix(1.0-uLightShape[i].w,1.0,hemi);if(uBeam0[i].x>.5)face=uBeam1[i].w*mix(1.0,.18+.55*max(0.0,dot(normal.xy,direction)),uLightShape[i].w);
         float incidence=uBeam0[i].x<.5 && uLightKind[i].x>0.5 && uLightKind[i].x<1.5?max(.08,uLightData[i].w):1.0;
         gain+=mix(vec3(1.0),uLightColor[i],.55)*uLightData[i].x*face*incidence*form*
@@ -642,6 +673,37 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
   `;
   // Shadow passes need neither light colours nor the receiver gain routine.
   // Keep their fragment-uniform footprint within the existing 64-vector budget.
+  // Bound floor projection in the vertex stage, including the furthest
+  // penumbra tap. Rotated cameras and wall projections keep the full quad.
+  const shadowVertex=`precision highp float;
+    attribute vec2 aVertexPosition;
+    uniform mat3 projectionMatrix,uWorldToStage;
+    uniform vec4 inputSize,outputFrame,uShadowControl[8],uLightShape[8],uGroundContactMotion;
+    uniform vec2 uStageSize,uGroundAnchor,uGroundSourceAnchor;
+    uniform float uRimPixel;
+    uniform sampler2D uGroundContact;
+    varying vec2 vTextureCoord;
+    void main(){
+      vec2 pos=aVertexPosition*outputFrame.zw;
+      if(uShadowControl[0].w==2. && abs(uWorldToStage[1].y)>.00001){
+        float contactY=dot(texture2D(uGroundContact,vec2(.5)).rg,vec2(65280.,255.))/65535.;
+        float cy=contactY*uStageSize.y*uGroundContactMotion.z+uGroundContactMotion.x;
+        bool feet=uGroundContactMotion.w>.5 && contactY>0. && contactY<1.-uGroundContactMotion.y*.5 && cy>0. && cy<uStageSize.y;
+        float foot=feet?cy:uGroundAnchor.y,source=feet?contactY*uStageSize.y:uGroundSourceAnchor.y;
+        float lo=0.,hi=0.;
+        for(int i=0;i<8;i++){
+          float dy=uShadowControl[i].y;
+          float h=max(0.,source)+max(uLightShape[i].x*1.75,uRimPixel*.55/max(.02,abs(dy)));
+          lo=min(lo,dy*h);hi=max(hi,dy*h);
+        }
+        // Bound both ends of the projected strip even when the camera rolls.
+        vec2 extent=(foot+vec2(lo,hi)-uWorldToStage[2].y-uWorldToStage[0].y*outputFrame.x)/uWorldToStage[1].y-outputFrame.y;
+        float rise=-uWorldToStage[0].y*outputFrame.z/uWorldToStage[1].y;
+        pos.y=clamp(aVertexPosition.y<.5?floor(min(extent.x,extent.y)+min(0.,rise))-2.:ceil(max(extent.x,extent.y)+max(0.,rise))+2.,0.,outputFrame.w);
+      }
+      gl_Position=vec4((projectionMatrix*vec3(pos+outputFrame.xy,1.)).xy,0.,1.);
+      vTextureCoord=pos*inputSize.zw;
+    }`;
   const shadowCommon=common.replace('uniform vec3 uLightColor[8];','').replace('uniform mat3 uStageToWorld;','').replace('uniform float uReceiverKind;','').replace('uniform float uAmbient;','').replace('uniform float uTemperature;','').split('    vec3 lightGain(vec2 p)')[0];
   const shadowShader = shadowCommon + `
     uniform vec4 uShadowControl[8];
@@ -901,8 +963,64 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
     const state=previewPerformance;
     return !!(state && canApplyPreviewPerformance() && state.app.renderer.render===state.measuredRender);
   }
+  // Only the local preview opts in. Reuse PIXI's programs without creating a light or changing stage state.
+  const warmLights=!offlineHost&&(isEditorPreviewContext()||window.parent===window&&location.pathname.startsWith('/games/'))&&!window.__WEBVIDEO_OFFLINE_EXPORT__&&!window.__pwClock&&!window.__BFT_PREVIEW&&localStorage.getItem('bfxLightWarmup')==='true';
+  let warmScene,warmTab,warmContext,warmTimer;
+  const warming=new Set();
+  async function warmLightProgram(renderer,shader){
+    const gl=renderer.gl,ext=gl.getExtension('KHR_parallel_shader_compile');
+    if(!ext||warming.has(shader))return;
+    const filter=new PIXI.Filter(shader===shadowShader&&isEditorPreviewContext()&&renderer.context?.webGLVersion===2?shadowVertex:undefined,shader),program=filter.program,uid=renderer.CONTEXT_UID;
+    filter.destroy();
+    if(program.glPrograms[uid])return;
+    warming.add(shader);
+    const p=gl.createProgram();
+    try{
+      for(const [type,source] of [[gl.VERTEX_SHADER,program.vertexSrc],[gl.FRAGMENT_SHADER,program.fragmentSrc]]){
+        const part=gl.createShader(type);gl.shaderSource(part,source);gl.compileShader(part);gl.attachShader(p,part);gl.deleteShader(part);
+      }
+      // PIXI links twice, the second time with the filter quad's position bound to slot zero.
+      for(let pass=0;pass<2;pass++){
+        if(pass)gl.bindAttribLocation(p,0,'aVertexPosition');
+        gl.linkProgram(p);
+        while(!gl.getProgramParameter(p,ext.COMPLETION_STATUS_KHR)){
+          await new Promise(resolve=>setTimeout(resolve,32));
+          if(destroyed||renderer.CONTEXT_UID!==uid||gl.isContextLost())return;
+        }
+        if(!gl.getProgramParameter(p,gl.LINK_STATUS))return;
+      }
+      if(!program.glPrograms[uid])renderer.shader.generateProgram({program});
+    }finally{gl.deleteProgram(p);}
+  }
+  function warmSceneLights(renderer){
+    const scene=engine?.sceneManager.sceneData.currentScene?.sentenceList,tab=window.parent.WebVideoPlus?.state()?.model?.statements;
+    if(warmContext!==renderer.CONTEXT_UID){warming.clear();warmContext=renderer.CONTEXT_UID;warmScene=warmTab=null;}
+    if(scene===warmScene&&tab===warmTab)return;
+    const shaders=new Set();
+    for(const rows of [scene!==warmScene&&scene,tab!==warmTab&&tab]){
+      if(!rows)continue;
+      for(const row of rows){
+        if(row.command!==9001&&row.command!=='setLighting')continue;
+        const c=decode(row.content);
+        if(!c?.enabled)continue;
+        const targets=ambientTargets(c);
+        if(targets.background)shaders.add(backgroundShader);
+        if(targets.figures.length)for(const s of [figureShader,scatterSeedShader,scatterBlurShader,scatterCompositeShader])shaders.add(s);
+        if(c.lights.some(l=>l.enabled&&l.rays>0))for(const s of [rayShader,rayCompositeShader,sculptFieldShader,sculptBlendShader])shaders.add(s);
+        if(c.lights.some(l=>l.enabled&&l.shadow>0&&canProject(lightTargets(c,l)))){shaders.add(shadowShader);shaders.add(groundContactShader);}
+      }
+    }
+    if(isEditorPreviewContext() && renderer.context?.webGLVersion===2){
+      if(shaders.has(figureShader))shaders.add(directLight(figureShader));
+      if(shaders.has(backgroundShader))shaders.add(directLight(backgroundShader));
+      if(shaders.has(rayShader)){shaders.add(directLight(rayShader));shaders.add(sunRays());shaders.add(beamRays());}
+    }
+    warmScene=scene;warmTab=tab;
+    for(const shader of shaders)warmLightProgram(renderer,shader).catch(e=>console.warn('[Hermes Lighting] 预热失败',e));
+  }
   function syncPreviewPerformance() {
     const stage=engine.gameplay.pixiStage,app=stage?.currentApp;
+    if(warmLights && !destroyed && presentationActive && app && !app.renderer.destroyed && !contextLost)warmSceneLights(app.renderer);
     if(!app || app.renderer.destroyed || app.ticker.maxFPS===undefined || !pacingWanted(app))releasePreviewPerformance();
     else {
       if(previewPerformance?.app!==app)releasePreviewPerformance();
@@ -958,22 +1076,22 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
   let currentConfig=copy(OFF),resources=null,lastError='',lastCaptureTime=0,captureFrames=0,skippedEmptyGroundCaptures=0;
   let stageWidth=0,stageHeight=0,capturedFigures=0,live2dFigures=0;
   const effectId=value=>typeof value==='string'?value.trim().slice(0,100):'';
-  function normalizeState(input) {
+  function normalizeState(input, skipInvalid=false) {
     const packed=input && input.version===3;
     if(packed && !Array.isArray(input.effects))throw new Error('灯光效果组状态缺少 effects 数组');
     // V1/V2 stage values predate effect IDs and always belong to the default
     // group, even if an unrelated legacy property happened to be called id.
     const entries=packed?input.effects:input?[{...input,id:''}]:[];
-    const map=new Map();for(const entry of entries){const c=sanitize(entry);map.set(c.id,c);}
+    const map=new Map();for(const entry of entries){let c;try{c=sanitize(entry);}catch(error){if(!packed||!skipInvalid)throw error;continue;}map.set(c.id,c);}
     if([...map.values()].filter(c=>c.enabled).length>MAX_ACTIVE_RIGS)throw new Error('最多同时启用 16 个灯光效果 ID');
     return {version:3,effects:[...map.values()]};
   }
   function decodeState(value) {
     try {
-      if(value && typeof value==='object')return normalizeState(value);
+      if(value && typeof value==='object')return normalizeState(value,true);
       if(typeof value!=='string' || value.length>8*1024*1024)return null;
       if(value.startsWith(PREFIX)){const legacy=decode(value);return legacy?normalizeState(legacy):null;}
-      const parsed=JSON.parse(value);return parsed && typeof parsed==='object' && !Array.isArray(parsed)?normalizeState(parsed):null;
+      const parsed=JSON.parse(value);return parsed && typeof parsed==='object' && !Array.isArray(parsed)?normalizeState(parsed,true):null;
     } catch(_){return null;}
   }
   const encodeState=value=>JSON.stringify(normalizeState(value));
@@ -1043,7 +1161,7 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
       if(next.shadowMode==='off'&&previous)l.shadowMode=previous.shadowMode;
       l._fromTargets=copy(previous?lightTargets(a,previous):lightTargets(b,next));l._toTargets=copy(lightTargets(b,next));l._targetBlend=t;
       l._fromRouting=previous?routingEntries(a,previous):[{targets:copy(lightTargets(b,next)),weight:1}];
-      ['x','y','z','angle','direction','cone','intensity','radius','shadow','softness','depth','rim','chamferGlow','chamferWidth','chamferBlur','shadowDistance','shadowScale','shadowGroundLength','shadowGroundFlatten','areaAspect','windowBars','windowOpen','wrap','rays','rayAperture','goboScale','goboStrength','rayDensity','rayLength','rayPhase','rayContact','rayParallel','rayAirStart','raySurface','rayAimX','rayAimY','rayNoise','rayVeil','rayPattern','rayFrequency','rayContrast','rayWidth','raySoft','goboX','goboY','goboAngle','goboSoft','_backlight'].forEach(k=>l[k]=lerp(prev[k]??0,next[k]??0));
+      ['x','y','z','angle','direction','cone','intensity','radius','shadow','softness','depth','rim','portrait','chamferGlow','chamferWidth','chamferBlur','shadowDistance','shadowScale','shadowGroundLength','shadowGroundFlatten','areaAspect','windowBars','windowOpen','wrap','rays','rayAperture','goboScale','goboStrength','rayDensity','rayLength','rayPhase','rayContact','rayParallel','rayAirStart','raySurface','rayAimX','rayAimY','rayNoise','rayVeil','rayPattern','rayFrequency','rayContrast','rayWidth','raySoft','goboX','goboY','goboAngle','goboSoft','_backlight'].forEach(k=>l[k]=lerp(prev[k]??0,next[k]??0));
       l.direction=(((prev.direction??next.direction)+(((next.direction-(prev.direction??next.direction)+540)%360)-180)*t)%360+360)%360;
       l.shadowDirection=(((prev.shadowDirection??next.shadowDirection)+(((next.shadowDirection-(prev.shadowDirection??next.shadowDirection)+540)%360)-180)*t)%360+360)%360;
       l.shadowGroundDirection=(((prev.shadowGroundDirection??next.shadowGroundDirection)+(((next.shadowGroundDirection-(prev.shadowGroundDirection??next.shadowGroundDirection)+540)%360)-180)*t)%360+360)%360;
@@ -1179,12 +1297,12 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
     return new Float32Array([bounds.x<x && frame.x<=x+epsilon?1:0,bounds.y<y && frame.y<=y+epsilon?1:0,
       bounds.x+bounds.width>right && frame.x+frame.width>=right-epsilon?1:0,bounds.y+bounds.height>bottom && frame.y+frame.height>=bottom-epsilon?1:0]);
   }
-  function portraitFieldRadius(manager){
+  function portraitFieldRadius(state){
     // Shape light is a property of the portrait. Use its affine scale, not
     // motion-dependent bounds or the full-screen filter capture dimensions.
     // World scale includes camera/root scaling; determinant ignores translation,
     // rotation and mirroring, and gives a continuous area scale under shear.
-    const m=manager.activeState?.target?.worldTransform;
+    const m=state?.target?.worldTransform;
     const root=resources.app.stage.worldTransform;
     const area=m?Math.abs(m.a*m.d-m.b*m.c):NaN;
     const scale=Number.isFinite(area)?Math.sqrt(area):2*Math.hypot(root.a,root.b);
@@ -1248,11 +1366,24 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
     for(const texture of entry.textures)texture.filterFrame=input.filterFrame;
     return entry.textures;
   }
-  function createLightFilter(P,shader,kind) {
+  // Let the compiler discard inactive branches. Keep all authored taps.
+  function directLight(shader){return shader.replaceAll('uBeam0[i].x','0.0').replaceAll('uChamfer[i].x','0.0').replaceAll('LIGHT_PATTERN(i)','vec2(0.,1.)');}
+  function sunRays(){return rayShader.replace('if(uBeam0[i].x>.5){','if(true){').replace('bool sun=mode<1.5 || (mode>2.5 && mode<3.5);','bool sun=true;').replaceAll('mode>4.5&&mode<5.5','false');}
+  function beamRays(){return rayShader.replace('if(uBeam0[i].x>.5){','if(true){').replace('z=t*b0.z;','z=t*b0.z;if(z<=b1.z)continue;').replace('vec2 delta=(sampleP-emitter)','if(transmit<=0.)continue;vec2 delta=(sampleP-emitter)');}
+  function createLightFilter(P,shader,kind,fast=resources?.fast) {
     const filter=energyFlagsFilter(new P.Filter(undefined,shader,{...filterUniforms(),uReceiverKind:kind}));filter._batches=[];filter._energyRay=kind===2;
+    if(fast){
+      filter._full=filter.program;
+      filter._direct=P.Program.from(P.Filter.defaultVertexSrc,directLight(shader));
+      if(kind===2){
+        filter._sun=P.Program.from(P.Filter.defaultVertexSrc,sunRays());
+        filter._beam=P.Program.from(P.Filter.defaultVertexSrc,beamRays());
+      }
+    }
     const destroy=filter.destroy;filter.destroy=function(){this._sculptBlur?.destroy();this._sculptBlur=null;this._sculptBlend?.destroy();this._sculptBlend=null;if(this._scatter){this._scatter.seed.destroy();this._scatter.blur.destroy();this._scatter.composite.destroy();this._scatter=null;}if(this._energyRay)for(const texture of this._energyTextures||[])texture?.destroy(true);this._energyTextures=null;destroy.call(this);};
     filter.apply=function(manager,input,output,clearMode) {
       const batches=this._batches.length?this._batches:[filterUniforms()],pool=[];let previous=input;
+      const density=kind===1 && resources.fast?Math.min(1,input.resolution):1;
       const originalBlend=this.state?.blend,edges=kind===1?clippedEdges(manager):null,linear=resources.energyType?1:0;
       // Quality scales the emitted light buffers; keep the artwork capture on
       // its native grid even in the editor's half-density lighting mode.
@@ -1270,8 +1401,8 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
         wrapScale=Math.max(.0001,Math.hypot(root.a,root.b));
       }
       spread=Math.max(1,spread*wrapScale);
-      // The covered rim remains native; only its soft scattered emission is half density.
-      let seedResolution=this.resolution*.5;
+      // Only the soft emission seed uses the smaller preview grid here.
+      let seedResolution=this.resolution*(density<.75?.375:.5);
       if(scatterEnergy>0.0001){
         const seedSlots=batches.length>1?2:1,pixels=input.width*input.height;
         // Keep normal portrait emission on its native grid. Large stages or
@@ -1284,8 +1415,10 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
       let lit=output;
       try {
         if(kind===1){
+          const eyes=this.uniforms.uPortraitEyes??=new Float32Array(4);eyes[3]=0;
+          if(this._portrait)portraitEyes(manager.activeState.target,eyes);
           if(!this._sculptBlur){this._sculptBlur=new P.Filter(undefined,sculptFieldShader,{uBlurStep:new Float32Array(2),uBlurPacked:0,uDownsample:0});this._sculptBlur.state.blend=false;}
-          const radius=portraitFieldRadius(manager),blur=this._sculptBlur;
+          const radius=portraitFieldRadius(manager.activeState),blur=this._sculptBlur;
           let scale=.25,source=input,packed=0;
           while(input.width*input.height*8*scale*scale>8*1024*1024)scale*=.5;
           const baseScale=scale,lod=Math.max(0,Math.min(6,Math.log2(Math.max(1,radius*baseScale/2.5))));
@@ -1313,7 +1446,7 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
           manager.applyFilter(this._sculptBlend,finePair[0],basePair[1],1);
           this.uniforms.uSculptField=basePair[1];const step=this.uniforms.uSculptStep||(this.uniforms.uSculptStep=new Float32Array(2));step[0]=radius*.65/input.width;step[1]=radius*.65/input.height;
         }
-        if(scatterEnergy>0.0001){lit=manager.getFilterTexture(input,this.resolution);pool.push(lit);}
+        if(scatterEnergy>0.0001){lit=manager.getFilterTexture(input,this.resolution*density);pool.push(lit);}
         for(let i=0;i<batches.length;i++) {
           loadUniforms(this,batches[i]);if(edges)this.uniforms.uClippedEdges.set(edges);this.uniforms.uLinearEnergy=kind===2?linear:0;this.uniforms.uBaseSampler=input;this.uniforms.uFirstPass=i===0?1:0;this.uniforms.uLastPass=i===batches.length-1?1:0;
           const final=i===batches.length-1;
@@ -1337,7 +1470,7 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
             softened.push(texture);prior=texture;
           }
           Object.assign(fx.composite.uniforms,{uLinearEnergy:linear,uFirstPass:1,uLastPass:1,uSeed:seedTexture,uNear:softened[0],uMiddle:softened[1],uFar:softened[1]});
-          fx.composite.resolution=this.resolution;manager.applyFilter(fx.composite,lit,output,clearMode);
+          fx.composite.resolution=this.resolution*density;manager.applyFilter(fx.composite,lit,output,clearMode);
         }
       } finally {
         if(kind===1){this.uniforms.uSculptField=P.Texture.EMPTY;if(this._sculptBlend)this._sculptBlend.uniforms.uCoarseField=P.Texture.EMPTY;}
@@ -1362,13 +1495,13 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
     const stage=engine.gameplay.pixiStage,P=PIXI;
     if(!stage?.currentApp || stage.mainStageContainer.destroyed)return;
     try {
-      const app=stage.currentApp,bg=createLightFilter(P,backgroundShader,0),layer=new P.Container();layer.name='hermes-lighting-shadow';layer.zIndex=1.65;
+      const app=stage.currentApp,fast=isEditorPreviewContext() && app.renderer.context?.webGLVersion===2,bg=createLightFilter(P,backgroundShader,0,fast),layer=new P.Container();layer.name='hermes-lighting-shadow';layer.zIndex=1.65;
       stage.mainStageContainer.addChild(layer);
-      resources={P,stage,app,bg,layer,rt:null,rtQuality:'',rtResolution:0,maskGroups:new Map(),lightMaskSlots:[],shadowBatches:[],
+      resources={P,stage,app,bg,layer,fast,rt:null,rtQuality:'',rtResolution:0,maskGroups:new Map(),lightMaskSlots:[],shadowBatches:[],
         figureFilters:new Map(),figureTargets:new Map(),figureFrames:new Map(),nativeAA:new Map(),view:app.view,captureFPS:0,captureBudget:4,onLost:null,onRestored:null,
       };
       syncPreviewPerformance();
-      bg.padding=2;resizeResources(true);
+      bg.padding=2;resizeResources(true);if(resources.fast)cacheBackdrop(resources);
       resources.onLost=e=>{e.preventDefault();contextLost=true;syncPreviewPerformance();emitStatus();};
       resources.onRestored=()=>{contextLost=false;releaseRenderer();if([...rigs.values()].some(r=>r.fade || isActive(r.current)))ensureRenderer();emitStatus();};
       app.view.addEventListener('webglcontextlost',resources.onLost);app.view.addEventListener('webglcontextrestored',resources.onRestored);
@@ -1438,11 +1571,16 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
     // introduced. A fixed .2 resolution floor made 100 actors allocate 100
     // full-stage textures. Lower-resolution masks retain every selected caster
     // instead of silently dropping actors or changing their floor projection.
-    const visibleScale=presentationScale(w,h),scale=Math.max(1,Math.sqrt(needed.size/4)),baseResolution=(q==='high'?(r.rayActive?1.25:.75):q==='balanced'?.5:.35)*visibleScale/scale;
+    const visibleScale=presentationScale(w,h);
+    // Budget intermediate pixels from the actual editor viewport. Fullscreen,
+    // authored exports and the explicit reduced-quality modes keep their grids.
+    const preview=r.fast && visibleScale===1 && !document.fullscreenElement && !window.parent.document.fullscreenElement;
+    const density=preview?Math.min(1,Math.max(.5,Math.ceil(16*window.devicePixelRatio*Math.min(window.innerWidth/w,window.innerHeight/h))/16)):1;
+    const scale=Math.max(1,Math.sqrt(needed.size/4)),baseResolution=(q==='high'?(r.rayActive?1.25:.75):q==='balanced'?.5:.35)*visibleScale/scale;
     const pixelBudget=8*1024*1024,budgetResolution=Math.sqrt(pixelBudget/Math.max(1,w*h*needed.size));
-    const resolution=Math.max(1/Math.max(w,h),Math.min(baseResolution,budgetResolution));
-    const reset=force || w!==stageWidth || h!==stageHeight || r.rtQuality!==q || Math.abs(r.rtResolution-resolution)>.001;
-    stageWidth=w;stageHeight=h;r.rtQuality=q;r.rtResolution=resolution;r.rtPresentationScale=visibleScale;r.captureBudget=q==='high'?4:q==='balanced'?2:1;
+    const resolution=Math.max(1/Math.max(w,h),Math.min(baseResolution,budgetResolution,density<1?density:Infinity));
+    const reset=density!==r.density || force || w!==stageWidth || h!==stageHeight || r.rtQuality!==q || Math.abs(r.rtResolution-resolution)>.001;
+    r.density=density;stageWidth=w;stageHeight=h;r.rtQuality=q;r.rtResolution=resolution;r.rtPresentationScale=visibleScale;r.captureBudget=q==='high'?4:q==='balanced'?2:1;
     const baseFPS=q==='high'?60:q==='balanced'?30:20;r.captureFPS=Math.min(baseFPS,60*r.captureBudget/Math.max(1,needed.size));
     if(reset){for(const texture of r.energyTextures||[])texture?.destroy(true);r.energyTextures=null;clearSculptCache(r);
       for(const g of r.maskGroups.values()){g.rt.destroy(true);destroyGroundContact(g);}r.maskGroups.clear();destroyGroundReducer(r);}
@@ -1459,16 +1597,16 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
     while(r.shadowBatches.length>batches.length){const old=r.shadowBatches.pop();r.layer.removeChild(old.plane);old.plane.destroy({texture:false,baseTexture:false});old.filter.destroy();}
     for(let i=0;i<batches.length;i++) {
       let batch=r.shadowBatches[i];
-      if(!batch){const filter=new r.P.Filter(undefined,shadowShader,{...filterUniforms(),uSilhouette:r.P.Texture.EMPTY}),plane=new r.P.Sprite(r.P.Texture.WHITE);
-        plane.name='hermes-lighting-shadow-plane';filter.blendMode=r.P.BLEND_MODES?.MULTIPLY??2;plane.filters=[filter];r.layer.addChild(plane);batch={filter,plane};r.shadowBatches.push(batch);filter.padding=0;}
+      if(!batch){const filter=new r.P.Filter(r.fast?shadowVertex:undefined,shadowShader,{...filterUniforms(),uSilhouette:r.P.Texture.EMPTY}),plane=new r.P.Sprite(r.P.Texture.WHITE);
+        plane.name='hermes-lighting-shadow-plane';if(r.fast)plane._render=()=>{};filter.blendMode=r.P.BLEND_MODES?.MULTIPLY??2;plane.filters=[filter];r.layer.addChild(plane);batch={filter,plane};r.shadowBatches.push(batch);filter.padding=0;}
       Object.assign(batch,batches[i]);batch.filter.uniforms.uSilhouette=batch.group.rt;batch.filter.uniforms.uLightMask.fill(-1);
       batch.indices.forEach((index,slot)=>batch.filter.uniforms.uLightMask[slot]=r.lightMaskSlots[index]);
-      batch.plane.width=w;batch.plane.height=h;batch.filter.resolution=(q==='high'?1:q==='balanced'?.75:.5)*visibleScale;
+      batch.plane.width=w;batch.plane.height=h;batch.filter.resolution=(q==='high'?1:q==='balanced'?.75:.5)*visibleScale*density;
     }
     r.energyType=energyType(r.P,r.app.renderer);
     if(r.rayActive){
       if(!r.rayFilter){r.rayFrame=new Float32Array([0,0,w,h]);r.rayFilter=createLightFilter(r.P,rayShader,2);r.rayFilter.padding=0;r.rayPlane=new r.P.Sprite(r.P.Texture.WHITE);r.rayPlane.filters=[r.rayFilter];r.rayComposite=energyFlagsFilter(new r.P.Filter(undefined,rayCompositeShader,{...filterUniforms(),uRayFrame:r.rayFrame,uLinearEnergy:r.energyType?1:0}));r.rayComposite.padding=0;r.rayComposite.blendMode=r.P.BLEND_MODES?.SCREEN??3;r.rayDisplay=new r.P.Sprite(r.P.Texture.WHITE);r.rayDisplay.name='hermes-lighting-atmosphere';r.rayDisplay.zIndex=1.8;r.rayDisplay.filters=[r.rayComposite];r.stage.mainStageContainer.addChild(r.rayDisplay);}
-      if(reset || !r.rayTexture){r.rayTexture?.destroy(true);r.rayTexture=r.P.RenderTexture.create({width:w,height:h,resolution:(q==='high'?.5:q==='balanced'?.35:.25)*visibleScale,...(r.energyType?{type:r.energyType}:{}),scaleMode:r.P.SCALE_MODES.LINEAR});}
+      if(reset || !r.rayTexture){r.rayTexture?.destroy(true);r.rayTexture=r.P.RenderTexture.create({width:w,height:h,resolution:(q==='high'?.5:q==='balanced'?.35:.25)*visibleScale*density,...(r.energyType?{type:r.energyType}:{}),scaleMode:r.P.SCALE_MODES.LINEAR});}
       r.rayPlane.width=w;r.rayPlane.height=h;r.rayFilter.resolution=r.rayTexture.baseTexture.resolution;
     }else if(r.rayFilter){r.rayTexture.destroy(true);r.rayPlane.destroy({texture:false,baseTexture:false});r.rayFilter.destroy();r.rayDisplay.parent?.removeChild(r.rayDisplay);r.rayDisplay.destroy({texture:false,baseTexture:false});r.rayComposite.destroy();r.rayComposite=null;r.rayTexture=null;r.rayPlane=null;r.rayDisplay=null;r.rayFilter=null;}
     r.rayLayers=r.rayLayers||new Map();
@@ -1696,7 +1834,7 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
       const radians=l.direction*Math.PI/180;const directedRadians=radians+(l.type==='directional'&&l.angle<0?Math.PI:0),angle=l.angle*Math.PI/180,back=l._backlight??(l.backlight || l.z<0?1:0),altitude=Math.max(.35,Math.abs(l.z));
       u.uLightData.set([on?l.intensity*weight:0,responseRadius(l.intensity,l.radius)*stageWidth*(.72+altitude*.28),on&&l.type!=='ambient'&&l.shadowMode!=='off'?l.shadow*(1-back)*weight:0,receiver==='rays'?Math.abs(l.z)*(1-2*back):Math.cos(angle)],i*4);
       u.uLightShape.set([l.softness,receiver==='shadow'?Math.max(-.8,Math.min(12,l.depth/altitude)):on&&l.type!=='ambient'?(receiver==='rays'?l.rays||0:receiver===null?0:l.wrap||0):0,on&&l.type!=='ambient'?(receiver==='rays'?l.rayAperture:l.rim):0,back],i*4);
-      u.uChamfer.set([l.chamferGlow||0,l.chamferWidth??6,l.chamferBlur??1.5,0],i*4);
+      u.uChamfer.set([l.chamferGlow||0,l.chamferWidth??6,l.chamferBlur??1.5,on?l.portrait||0:0],i*4);
       const kind={point:0,directional:1,spot:2,area:3,disk:4,tube:5,window:6,ambient:7}[l.type];
       u.uLightKind.set([kind+(l.type==='window'?l.windowOpen*.4:0),receiver==='rays' && l.type==='directional'?Math.tan(angle):kind>=3?(l.type==='window'?l.areaAspect+Math.round(l.windowBars)*64:l.areaAspect):Math.cos(l.cone*Math.PI/360),Math.cos(directedRadians),Math.sin(directedRadians)],i*4);
       u.uBeam0.set([['legacy','sun','radial','parallel','spot','projector','street','soft'].indexOf(l.rayMode),l.rayDensity,l.rayLength,l.rayPhase],i*4);
@@ -1720,20 +1858,216 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
     // positive/negative blocks otherwise lose cancellation precision in RGBA8.
     const positive=indices.filter(i=>c.lights[i].intensity>0),negative=indices.filter(i=>c.lights[i].intensity<0);
     if(positive.length&&negative.length){const magnitude=(a,b)=>Math.abs(c.lights[b].intensity)-Math.abs(c.lights[a].intensity);positive.sort(magnitude);negative.sort(magnitude);indices.length=0;for(let i=0;i<Math.max(positive.length,negative.length);i++){if(i<positive.length)indices.push(positive[i]);if(i<negative.length)indices.push(negative[i]);}}
+    if(filter._direct){
+      const clean=indices.every(i=>{const l=c.lights[i];return l.rayMode==='legacy' && l.gobo==='none' && !l.chamferGlow;});
+      const sun=filter._sun && indices.every(i=>['sun','parallel'].includes(c.lights[i].rayMode));
+      filter.program=clean?filter._direct:sun?filter._sun:filter._beam && indices.every(i=>c.lights[i].rayMode!=='legacy')?filter._beam:filter._full;
+    }
+    filter._portrait=indices.some(i=>c.lights[i].portrait>0);
     const batches=filter._batches;let count=0;
     for(let offset=0;offset<indices.length || !count;offset+=BATCH_LIGHTS){batches[count]=makeUniforms(c,receiver,indices.slice(offset,offset+BATCH_LIGHTS),offset===0,null,batches[count]);count++;}
     batches.length=count;loadUniforms(filter,batches[0]);
   }
+  // One native MSAA draw for a fully opaque, otherwise unfiltered Live2D.
+  // The mask may lend its resolved pixels to the stage only within this tick.
+  function releasePortrait(saved){
+    if(saved.input){saved.system.returnFilterTexture(saved.input);saved.input=null;}
+  }
+  function portraitPass(saved,manager,input,output,clear,state){
+    const r=resources;
+    if(saved.reuse)input=saved.input;
+    else if(saved.effects.length){
+      // Preserve native order, including filters that change the silhouette.
+      // Only the final texture is shared between the mask and the visible pass.
+      let spare=manager.getFilterTexture(input,input.resolution,0);
+      for(const effect of saved.effects){
+        effect.apply(manager,input,spare,1,state);
+        const prev=input;input=spare;spare=prev;
+      }
+      state.renderTexture=input;manager.returnFilterTexture(spare);
+    }
+    if(!r.drawingMask)return r.figureTargets.get(state.target).apply(manager,input,output,clear,state);
+    if(saved.maskFrame){
+      // A fractional shadow viewport has its own alpha resampling. Keep it
+      // out of the full-resolution portrait, including the final partial row.
+      const scratch=manager.getOptimalFilterTexture(saved.maskFrame.width,saved.maskFrame.height,input.resolution,0),u=manager.globalUniforms;
+      scratch.filterFrame=saved.maskFrame;
+      saved.alpha.apply(manager,input,scratch,1,state);
+      u.uniforms.inputSize.set([scratch.width,scratch.height,1/scratch.width,1/scratch.height]);
+      u.uniforms.outputFrame=saved.maskFrame;u.update();
+      saved.alpha.apply(manager,scratch,output,clear,state);
+      manager.returnFilterTexture(scratch);
+    }else saved.alpha.apply(manager,input,output,clear,state);
+    if(!saved.maskOnly && !saved.input && r.held+input.baseTexture.realWidth*input.baseTexture.realHeight<=18*1024*1024){
+      // Pixi returns state.renderTexture to the pool immediately after apply.
+      state.renderTexture=manager.getFilterTexture(input,input.resolution,0);
+      saved.input=input;input.filterFrame=state.sourceFrame.clone();saved.system=manager;
+      saved.matrix=saved.model.worldTransform.clone();saved.time=saved.model.elapsedTime;
+      r.held+=input.baseTexture.realWidth*input.baseTexture.realHeight;
+    }
+  }
+  function renderPortrait(r,container,saved,renderer){
+    const model=container.children[0],filters=container.filters,light=r.figureTargets.get(container),alpha=container.alphaFilter,mask=r.drawingMask;
+    const frame=renderer.renderTexture.sourceFrame,screen=renderer.screen,internal=model?.internalModel,core=internal?.coreModel;
+    const sprite=!internal && model instanceof r.P.Sprite && !model.filters?.length && container.children.length===1;
+    const layered=sprite || container.children.length>1 || model?.bfxBeams;
+    if(resources!==r || renderer!==r.app.renderer || !light || !container.visible || !container.renderable || container.worldAlpha!==1 ||
+       renderer.resolution!==1 || renderer.projection.transform || frame.x || frame.y ||
+       (mask?Math.abs(frame.width-screen.width)>1/r.rtResolution || Math.abs(frame.height-screen.height)>1/r.rtResolution:frame.width!==screen.width || frame.height!==screen.height) ||
+       screen.width!==stageWidth || screen.height!==stageHeight ||
+       (container.filterArea!==saved.area && !mask) || container.mask || !model || !model.visible || !model.renderable || model.children.length && !model.bfxBeams || model.mask || model.worldAlpha!==1 ||
+       model.filterArea || !sprite && (!core || !internal.localTransform || (internal.pixelsPerUnit?!core.getDrawableVertices:!core.getTransformedPoints) ||
+       model.filters?.length!==1 || model.filters[0]!==model._alphaFilter || !model._alphaFilter.enabled || model._alphaFilter.resolution!==1 || model._alphaFilter.blendMode!==0) ||
+       !(alpha instanceof r.P.filters.AlphaFilter) || alpha.alpha!==1 || !alpha.enabled || alpha.blendMode!==0 || alpha.resolution!==1 ||
+       (mask?filters?.at(-1)!==alpha:filters?.at(-2)!==alpha || filters.at(-1)!==light || !light.enabled))return saved.render.call(container,renderer);
+    if(layered && !sprite && container.children.some(c=>!c.internalModel || c.filters?.length!==1 || c.filters[0]!==c._alphaFilter || c._alphaFilter.resolution!==1 || c.mask || c.filterArea))return saved.render.call(container,renderer);
+    const effects=saved.effects??=[];effects.length=0;
+    let fullFrame=false;
+    for(const effect of filters){
+      if(effect===alpha)break;
+      if(!effect.enabled)continue;
+      const name=container.filterToName?.get(effect);
+      if(!name || effect.blendMode!==0 || effect.resolution!==1)return saved.render.call(container,renderer);
+      if(name==='bloom' && effect.bloomScale===0 && effect.brightness===1)continue;
+      if(name!=='adjustment' && name!=='bevel' && name!=='bloom')fullFrame=true;
+      effects.push(effect);
+    }
+    const system=renderer.filter,m=model.worldTransform,batch=renderer.batch;
+    if(!mask && system.defaultFilterStack.at(-1)?.target!==r.stage.mainStageContainer)return saved.render.call(container,renderer);
+    const pass=saved.pass??={resolution:1,multisample:0,padding:0,autoFit:true,legacy:false,apply:portraitPass.bind(null,saved)};
+    if(saved.model!==model){releasePortrait(saved);saved.model=model;}
+    // Keep supersampling on fine lines. A multi-model costume needs its
+    // own intermediate surface per part, already antialiased by Pixi.
+    const stage=r.stage.mainStageContainer.worldTransform;
+    const moving=r.stage.stageMotion?.walkSample(container) || stage.b || stage.c || stage.tx || stage.ty;
+    // A moving camera and the untransformed mask use different grids.
+    // Do not shade twice when no filter affects coverage.
+    saved.maskOnly=mask && moving && !fullFrame && effects.every(e=>e.alpha===undefined || e.alpha===1);
+    if(saved.maskOnly)effects.length=0;
+    pass.resolution=Math.max(container.children.length>1 || saved.maskOnly ? .5 : (layered || fullFrame || moving) ? .5625 : .625,r.density);saved.alpha=alpha;
+    const t=saved.matrix;
+    saved.reuse=!!saved.input && !model.deltaTime && saved.time===model.elapsedTime && m.a===t.a && m.b===t.b && m.c===t.c && m.d===t.d && m.tx===t.tx && m.ty===t.ty;
+    if(internal && model.deltaTime){internal.update(model.deltaTime,model.elapsedTime);model.deltaTime=0;}
+    if(layered){
+      const pose=container.children.map(c=>{const t=c.worldTransform;return [t.a,t.b,t.c,t.d,t.tx,t.ty,c.elapsedTime,c.worldAlpha,c.visible,c.renderable].join(',');}).join(';');
+      saved.reuse=saved.reuse && saved.pose===pose && !container.children.some(c=>c.deltaTime);
+      saved.pose=pose;
+    }
+    const full=container.filterArea;
+    batch.flush();container.filterArea=saved.area;
+    pass.legacy=effects.length>0;
+    try{system.push(container,[pass]);}finally{container.filterArea=full;}
+    const state=system.defaultFilterStack.at(-1),f=state.sourceFrame;
+    // A rounded shadow viewport can overshoot the screen by a fraction of
+    // a pixel. Keep the full portrait on the screen grid (not the next POT).
+    if(mask && state.resolution===1 && (state.renderTexture.width!==screen.width || state.renderTexture.height!==screen.height)){
+      const native=system.getOptimalFilterTexture(screen.width,screen.height,1,0);
+      system.returnFilterTexture(state.renderTexture);state.renderTexture=native;native.filterFrame=f;
+      state.destinationFrame.width=native.width;state.destinationFrame.height=native.height;
+      renderer.renderTexture.bind(native,screen,screen);renderer.framebuffer.clear(0,0,0,0);
+    }
+    if(saved.reuse && (saved.input.resolution!==state.resolution || saved.input.width!==state.renderTexture.width || saved.input.height!==state.renderTexture.height))saved.reuse=false;
+    saved.maskFrame=mask && (f.width!==screen.width || f.height!==screen.height)?f.clone():null;
+    f.copyFrom(saved.area);
+    if(saved.reuse)f.copyFrom(saved.input.filterFrame);
+    else if(!layered || !sprite && r.density<1 && container.children.every(c=>{
+      const i=c.internalModel;return !c.bfxBeams && !c.children.length && i.localTransform && (i.pixelsPerUnit?i.coreModel?.getDrawableVertices:i.coreModel?.getTransformedPoints);
+    })){
+      // All mesh vertices, including hair tips. Snap to the coarsest blur
+      // grid and retain the native target size so edge taps never re-phase.
+      let lo=Infinity,hi=-Infinity;
+      for(const child of container.children){
+        const m=child.worldTransform,internal=child.internalModel,core=internal.coreModel;
+        const pixels=internal.pixelsPerUnit,count=core.getDrawableCount?.()??internal.drawDataCount;
+        const mat=m.clone().append(internal.localTransform),x=mat.a*(pixels||1),y=mat.c*(pixels?-pixels:1);
+        const origin=mat.tx+(pixels?(mat.a*internal.originalWidth+mat.c*internal.originalHeight)*.5:0);
+        for(let k=0;k<count;k++){
+          const v=pixels?core.getDrawableVertices(k):core.getTransformedPoints(k);
+          if(!v)continue;
+          for(let j=0;j<v.length;j+=2){const px=v[j]*x+v[j+1]*y+origin;lo=Math.min(lo,px);hi=Math.max(hi,px);}
+        }
+      }
+      const radius=portraitFieldRadius(state),pad=Math.max(160,light.padding,radius*5);
+      const left=Math.max(0,Math.floor((lo-pad)/64)*64),right=Math.min(screen.width,Math.ceil((hi+pad)/64)*64);
+      // At native density keep the physical right edge for clamped rim and blur samples.
+      if(!fullFrame && (r.density<1 || hi<screen.width-2) && right>left && screen.width%64===0 && Number.isInteger(64*state.resolution) && radius<=40 && screen.width*screen.height<=16*1024*1024){f.x=left;f.width=right-left;}
+    }
+    if(!saved.reuse && layered){
+      // Keep native compositing and ordering for multi-part Live2D and eye effects.
+      renderer.renderTexture.bind(state.renderTexture,f,f.x?new r.P.Rectangle(0,0,f.width,f.height):f);
+      if(sprite)model.render(renderer);
+      else for(const child of container.children){
+        const alpha=child._alphaFilter,scale=alpha.resolution;
+        alpha.resolution=state.resolution;
+        try{child.render(renderer);}finally{alpha.resolution=scale;}
+      }
+    }
+    else if(!saved.reuse){
+      // Match the model's native alpha-filter viewport. Some Cubism 2
+      // meshes extend past the exported canvas and must still be clipped.
+      const target=state.renderTexture,scale=target.resolution,bounds=model.getBounds(true).clone().fit(f).ceil(scale);
+      if(bounds.width>0 && bounds.height>0){
+        const msaa=system.getFilterTexture(target,scale,light.multisample),rect=new r.P.Rectangle(bounds.x-f.x,bounds.y-f.y,bounds.width,bounds.height);
+        try{
+          renderer.renderTexture.bind(msaa,bounds,rect);renderer.framebuffer.clear(0,0,0,0);
+          model._render(renderer);
+          rect.width=Math.round(rect.width*scale);rect.height=Math.round(rect.height*scale);
+          rect.x=Math.round(rect.x*scale);rect.y=Math.round(rect.y*scale);
+          renderer.framebuffer.blit(target.framebuffer,rect);
+        }finally{system.returnFilterTexture(msaa);}
+      }
+    }
+    batch.flush();system.pop();
+    if(!mask)releasePortrait(saved);
+  }
   function stableFigureFrame(container) {
     const r=resources,screen=r.app.renderer.screen;let saved=r.figureFrames.get(container);
-    if(!saved){saved={original:container.filterArea,area:new r.P.Rectangle()};r.figureFrames.set(container,saved);}
+    if(!saved){saved={original:container.filterArea,area:new r.P.Rectangle()};r.figureFrames.set(container,saved);
+      if(r.fast){saved.render=container.render;container.render=saved.wrapper=function(renderer){return renderPortrait(r,container,saved,renderer);};}}
     else if(container.filterArea!==saved.area)saved.original=container.filterArea;
     // A fixed framebuffer grid avoids re-phasing thin rim/seed samples whenever
     // an animated model's bounds cross a pixel. Light coordinates remain in stage space.
     saved.area.x=screen.x;saved.area.y=screen.y;saved.area.width=screen.width;saved.area.height=screen.height;
     container.filterArea=saved.area;
   }
-  function restoreFigureFrame(container,saved){if(!container.destroyed&&container.filterArea===saved.area)container.filterArea=saved.original;}
+  function restoreFigureFrame(container,saved){releasePortrait(saved);if(saved.wrapper && container.render===saved.wrapper)container.render=saved.render;if(!container.destroyed&&container.filterArea===saved.area)container.filterArea=saved.original;}
+  // Cache the background only after two identical draws of a static image.
+  // Movies, fades, camera changes and active filters keep the native draw.
+  function cacheBackdrop(r) {
+    const bg=r.stage.backgroundContainer,P=r.P,renderer=r.app.renderer;
+    const original=r.drawBg=bg.render;
+    bg.render=r.paintBg=function(target){
+      const group=this.children[0],sprite=group?.children?.[0],t=sprite?.texture,base=t?.baseTexture,system=target.renderTexture,screen=renderer.screen;
+      const parent=target.filter.defaultFilterStack.at(-1),previous=system.current,f=system.sourceFrame;
+      if(resources!==r || target!==renderer || !previous || parent.target!==r.stage.mainStageContainer || previous!==parent.renderTexture || previous.resolution!==1 || previous.width!==screen.width || previous.height!==screen.height || f.x || f.y || f.width!==screen.width || f.height!==screen.height || renderer.projection.transform || this.filters?.length!==1 || this.filters[0]!==r.bg || !r.bg.enabled || r.bg.blendMode!==0 ||
+         this.children.length!==1 || group?.children?.length!==1 || !(sprite instanceof P.Sprite) || sprite.children.length || sprite.filters?.length ||
+         !(base?.resource?.source instanceof HTMLImageElement) || !t.valid || group.filters?.at(-1)!==group.alphaFilter || !(group.alphaFilter instanceof P.filters.AlphaFilter) || !group.alphaFilter.enabled || group.alphaFilter.alpha!==1 || group.alphaFilter.blendMode!==0 ||
+         sprite.blendMode!==0 || [this,group,sprite].some(c=>!c.visible || !c.renderable || c.mask || c.worldAlpha!==1 || c.filterArea) ||
+         renderer.resolution!==1 || screen.width*screen.height>5e6 || r.rtPresentationScale!==1 ||
+         [...rigs.values()].some(rig=>rig.fade || rig.target.animation?.mode!=='off'))return original.apply(this,arguments);
+      const effects=[];
+      for(const filter of group.filters){
+        if(filter===group.alphaFilter || !filter.enabled)continue;
+        const name=group.filterToName?.get(filter);
+        if(!['adjustment','bevel','bloom'].includes(name))return original.apply(this,arguments);
+        effects.push([name,filter.resolution,filter.multisample,filter.padding,filter.state?.data,filter.gamma,filter.saturation,filter.contrast,filter.brightness,filter.red,filter.green,filter.blue,filter.alpha,filter.rotation,filter.thickness,filter.softness,filter.lightAlpha,filter.shadowAlpha,filter.uniforms.lightColor,filter.uniforms.shadowColor,filter.threshold,filter.bloomScale,filter.blur,filter.quality,filter.kernels,filter.pixelSize?.x,filter.pixelSize?.y]);
+      }
+      const key=JSON.stringify([effects,base.uid,base._updateID,t._updateID,t.frame.x,t.frame.y,t.width,t.height,t.rotate,base.scaleMode,base.resource.source.currentSrc,sprite.tint,sprite.anchor.x,sprite.anchor.y,screen.width,screen.height,
+        ...[this,group,sprite].flatMap(c=>{const m=c.worldTransform;return [m.a,m.b,m.c,m.d,m.tx,m.ty];}),r.bg._batches.map(u=>Object.values(u).filter(v=>typeof v==='number'||v instanceof Float32Array))]);
+      if(r.nextKey!==key){r.nextKey=key;return original.apply(this,arguments);}
+      if(!r.cachedBg || key!==r.bgKey){
+        r.bgKey=null;
+        if(!r.cachedBg)r.cachedBg=new P.Sprite(P.RenderTexture.create({width:screen.width,height:screen.height,resolution:1}));
+        const texture=r.cachedBg.texture;
+        if(texture.width!==screen.width || texture.height!==screen.height)texture.resize(screen.width,screen.height);
+        target.batch.flush();
+        parent.renderTexture=texture;texture.filterFrame=parent.sourceFrame;system.bind(texture);system.clear([0,0,0,0]);
+        try{original.call(this,target);target.batch.flush();}finally{parent.renderTexture=previous;texture.filterFrame=null;system.bind(previous,parent.sourceFrame,parent.destinationFrame);}
+        r.bgKey=key;
+      }
+      r.cachedBg.render(target);
+    };
+  }
   function syncTargetFilters(c) {
     const r=resources,ambientRigs=c._rigs||[c],signatureFor=key=>ambientRigs.map(rig=>receiverSignature(rig,key)).join(';');
     const bgSignature=signatureFor(null);if(bgSignature.includes('1'))addFilter(r.stage.backgroundContainer,r.bg);else removeFilter(r.stage.backgroundContainer,r.bg);
@@ -1880,7 +2214,9 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
     if(!currentConfig.enabled && ![...rigs.values()].some(rig=>rig.fade || rig.target.enabled && rig.target.animation?.mode!=='off')){releaseRenderer();emitStatus();return;}
     try {
       if(window.__WEBVIDEO_SKIP_LIGHT_RASTER__ || offlineHost?.shouldRenderGltfFrames?.()===false)return;
-      resizeResources(false);syncTargetFilters(currentConfig);captureSilhouette(now,force===true);
+      resizeResources(false);syncTargetFilters(currentConfig);
+      if(r.fast){r.held=0;for(const saved of r.figureFrames.values())releasePortrait(saved);}
+      r.drawingMask=true;try{captureSilhouette(now,force===true);}finally{r.drawingMask=false;}
       const previousParent=r.app.stage.enableTempParent();try{r.app.stage.updateTransform();}finally{r.app.stage.disableTempParent(previousParent);}
       if(r.rayFilter){
         // Include any stage space revealed by the camera, using the existing ray texture.
@@ -1907,7 +2243,7 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
     } catch(e){lastError=e.message || String(e);console.warn('[Hermes Lighting] rendering suspended',e);releaseRenderer();emitStatus();}
   }
   function releaseRenderer() {
-    const r=resources;resources=null;if(!r)return;r.captureComposite?.destroy({children:true,texture:false,baseTexture:false});
+    const r=resources;resources=null;if(!r)return;if(r.paintBg && r.stage.backgroundContainer.render===r.paintBg)r.stage.backgroundContainer.render=r.drawBg;r.cachedBg?.destroy({texture:true,baseTexture:true});r.captureComposite?.destroy({children:true,texture:false,baseTexture:false});
     diagnosticView='off';
     try{removeFilter(r.stage.backgroundContainer,r.bg);for(const [container,filter] of r.figureTargets)removeFilter(container,filter);}catch(_){}
     try {
@@ -1939,7 +2275,7 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
     const stored=manager?.getCalculationStageState()?.GameVar?.[KEY];
     nativeValue=typeof stored==='string'?stored:JSON.stringify(stored);
     const authoritative=options.state && options.state.version===3;
-    nativeState=authoritative?normalizeState(options.state):mergeEffect(nativeState,c);
+    nativeState=authoritative?normalizeState(options.state,true):mergeEffect(nativeState,c);
     nativeConfigs=new Map(nativeState.effects.map(entry=>[entry.id,entry]));
     if(authoritative) {
       // Debug fast replay can reset calculation-stage data without replacing
@@ -1956,6 +2292,10 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
   function connect() {
     unsubscribe=manager.subscribe(syncNative);
     syncNative(manager.getViewStageState());syncPreviewPerformance();emitStatus();
+    if(warmLights)warmTimer=setInterval(()=>{
+      const app=engine.gameplay.pixiStage?.currentApp;
+      if(!destroyed && presentationActive && app && !app.renderer.destroyed && !contextLost)warmSceneLights(app.renderer);
+    },250);
   }
   async function apply(config,options) {
     options=options||{};const c=sanitize(config);focusId=c.id;
@@ -1971,6 +2311,7 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
   function clearPreview(){setDiagnosticView('off');previewConfigs.clear();setEffectiveEffects(220);emitStatus();}
   function resetForReplay(){releaseRenderer();nativeState={version:3,effects:[]};nativeConfigs.clear();previewConfigs.clear();rigs.clear();aggregatePoses=[];nativeValue=undefined;focusId='';currentConfig=copy(OFF);lastError='';lastCaptureTime=0;}
   function dispose(){
+    clearInterval(warmTimer);
     destroyed=true;previewPerformanceMode=false;unsubscribe?.();releaseRenderer();releasePreviewPerformance();
     clearTimeout(poolTrimTimer);
     window.removeEventListener('pagehide',handlePageHide);

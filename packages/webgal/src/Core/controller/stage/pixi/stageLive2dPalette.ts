@@ -223,6 +223,7 @@ export async function prepareLive2dPaletteModel(sprite: Live2DModel, internal: I
         if (typeof part?.Id === 'string' && typeof part.Name === 'string') labels.set(part.Id, part.Name);
       }
     }
+    Object.assign(model, { bfxLabels: labels });
     const drawMesh = model.renderer.drawMesh;
     model.renderer.drawMesh = function (...args) {
       if (!state.cache || this.getClippingContextBufferForMask()) return drawMesh.apply(this, args);

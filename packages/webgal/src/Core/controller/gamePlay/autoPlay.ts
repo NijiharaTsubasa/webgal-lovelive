@@ -1,3 +1,4 @@
+import { isOrdinaryCameraCutPending } from './ordinaryCameraCut';
 import { offlineExportHost } from '@/Core/util/offlineExportHost';
 // import {logger} from '../../util/logger';
 import styles from '@/UI/BottomControlPanel/bottomControlPanel.module.scss';
@@ -50,7 +51,7 @@ export const switchAuto = () => {
 };
 
 export const autoNextSentence = () => {
-  nextSentence();
+  if (!isOrdinaryCameraCutPending()) nextSentence();
   WebGAL.gameplay.autoTimeout = null;
 };
 
@@ -58,7 +59,7 @@ export const autoNextSentence = () => {
  * 自动播放的执行函数
  */
 const autoPlay = () => {
-  if (isCharacterLoadingBusy() || WebGAL.sceneManager.lockSceneWrite) {
+  if (isOrdinaryCameraCutPending() || isCharacterLoadingBusy() || WebGAL.sceneManager.lockSceneWrite) {
     if (WebGAL.gameplay.autoTimeout !== null) clearTimeout(WebGAL.gameplay.autoTimeout);
     WebGAL.gameplay.autoTimeout = null;
     return;

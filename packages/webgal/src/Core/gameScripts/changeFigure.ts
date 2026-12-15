@@ -1,5 +1,5 @@
 import { ISentence } from '@/Core/controller/scene/sceneInterface';
-import { createNonePerform, IPerform } from '@/Core/Modules/perform/performInterface';
+import { IPerform } from '@/Core/Modules/perform/performInterface';
 import cloneDeep from 'lodash/cloneDeep';
 import isEqual from 'lodash/isEqual';
 import {
@@ -7,7 +7,6 @@ import {
   getFigurePositionFromArgs,
   getNumberArgByKey,
   getStringArgByKey,
-  isFigureVisualOnly,
 } from '@/Core/util/getSentenceArg';
 import { figureStateKeyByPosition, IFreeFigure, normalizeFigureBounds } from '@/Core/Modules/stage/stageInterface';
 import { AnimationFrame, IUserAnimation } from '@/Core/Modules/animations';
@@ -22,6 +21,7 @@ import { DEFAULT_FIG_IN_DURATION, DEFAULT_FIG_OUT_DURATION, WEBGAL_NONE } from '
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
 import { parseTransformFrame } from './parseTransformFrame';
 import { rememberFigureEffectPreview } from '@/Core/util/syncWithEditor/figureEffectPreview';
+import { updateCameraTarget } from '@/Core/controller/stage/pixi/cameraStage';
 /**
  * 更改立绘
  * @param sentence 语句
@@ -48,20 +48,22 @@ export function changeFigure(sentence: ISentence): IPerform {
   const hairColor = getStringArgByKey(sentence, 'hairColor');
   const irisColor = getStringArgByKey(sentence, 'irisColor');
   const scene = WebGAL.sceneManager?.sceneData.currentScene;
+  const state = stageStateManager.getCalculationStageState();
+  const previousSource = isFreeFigure ? state.freeFigure.find((figure) => figure.key === id)?.name
+    : state[figureStateKeyByPosition[pos]];
+  const exists = Boolean(previousSource);
+  const stageMotion = WebGAL.gameplay.pixiStage?.stageMotion;
+  if (exists && (!content || (isFreeFigure && previousSource !== content))) {
+    stageMotion?.rememberExitColors(id);
+  }
   if (scene && (walk !== null || hairColor !== null || irisColor !== null || !content)) {
-    const state = stageStateManager.getCalculationStageState();
-    const exists = Boolean(key ? state.freeFigure.find((figure) => figure.key === key && figure.name)
-      : state[figureStateKeyByPosition[pos]]);
-    const onlyVisual = isFigureVisualOnly(sentence);
-    const stageMotion = WebGAL.gameplay.pixiStage?.stageMotion;
     stageMotion?.applyWalk(
-      scene, id, sentence.startLine, walk, Boolean(content), exists, onlyVisual, getNumberArgByKey(sentence, 'walkAt'),
+      scene, id, sentence.startLine, walk, Boolean(content), exists, getNumberArgByKey(sentence, 'walkAt'),
     );
     stageMotion?.applyColors(
-      scene, id, sentence.startLine, { hairColor, irisColor }, Boolean(content), exists, onlyVisual,
+      scene, id, sentence.startLine, { hairColor, irisColor }, Boolean(content), exists,
       getNumberArgByKey(sentence, 'colorDuration') ?? 0, getNumberArgByKey(sentence, 'colorAt'),
     );
-    if (onlyVisual) return createNonePerform();
   }
 
   // live2d 或 spine 相关
@@ -138,6 +140,7 @@ export function changeFigure(sentence: ISentence): IPerform {
    * 未写 -bounds 的语句沿用旧绘制范围，不算身份变化。
    */
   const currentState = stageStateManager.getCalculationStageState();
+  const frame = transformString ? parseTransformFrame(transformString) : null;
   const currentBounds = currentState.live2dMotion.find((e) => e.target === id)?.overrideBounds;
   const isBoundsChanged =
     !!boundsFromArgs && !isEqual(normalizeFigureBounds(bounds), normalizeFigureBounds(currentBounds));
@@ -157,10 +160,13 @@ export function changeFigure(sentence: ISentence): IPerform {
    * 旧立绘的退场由提交阶段（syncFigureSlot）负责，这里只清演算状态，不碰舞台对象。
    */
   if (isIdentityChanged) {
+    const previousCameraGeometry = previousSource && isFreeFigure && content && content !== previousSource
+      ? updateCameraTarget(id, content, frame ?? undefined) : updateCameraTarget(id);
     // 必须先卸载旧的动画演出：它的 stopFunction 会写回终态，晚于清空 effects 会把旧变换复活
     WebGAL.gameplay.performController.unmountPerform(`animation-${id}`, true);
     stageStateManager.removeEffectByTargetId(id);
     stageStateManager.removeAnimationSettingsByTarget(id);
+    if (previousCameraGeometry) stageStateManager.updateEffect({ target: id, transform: previousCameraGeometry });
   }
   const setAnimationNames = (key: string, sentence: ISentence) => {
     // 如果立绘被关闭了，那么就不用设置了
@@ -169,7 +175,6 @@ export function changeFigure(sentence: ISentence): IPerform {
     }
     // 处理 transform 和 默认 transform
     let animationObj: AnimationFrame[];
-    const frame = transformString ? parseTransformFrame(transformString) : null;
     if (frame) {
       applyTransform(frame);
     } else {
