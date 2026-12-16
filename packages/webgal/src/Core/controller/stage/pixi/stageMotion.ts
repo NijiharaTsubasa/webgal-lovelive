@@ -1,6 +1,9 @@
 import { Container, Matrix, type Application, type Transform } from 'pixi.js';
+import type { GltfCharacterRuntime } from '@/Core/Modules/gltf/gltfCharacter';
 import type PixiStage from './PixiController';
-import type { FigureWalk } from '@/Core/Modules/stage/stageInterface';
+import { poseMix, startPose } from './stageFigurePose';
+import { assetSetter, fileType } from '@/Core/util/gameAssetsAccess/assetSetter';
+import type { FigureWalk, FigurePose, PoseTarget } from '@/Core/Modules/stage/stageInterface';
 import type { IScene } from '@/Core/controller/scene/sceneInterface';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
 import { WebGAL } from '@/Core/WebGAL';
@@ -78,9 +81,9 @@ export function sampleWalk(walk: FigureWalk, now: number) {
   };
 }
 const colorKeys = ['hairColor', 'irisColor'] as const;
-type FigureColors = Partial<Record<(typeof colorKeys)[number], Live2dColor>>;
+type FigureColors = { bfxPose?: FigurePose | null } & Partial<Record<(typeof colorKeys)[number], Live2dColor>>;
 type ColorArgs = Partial<Record<(typeof colorKeys)[number], string | null>>;
-type FigurePreviewValues = ColorArgs & { bfxWalk?: WalkArgs | 'inherit' | null; colorDuration?: number };
+type FigurePreviewValues = ColorArgs & { bfxPose?: { to: PoseTarget }; bfxWalk?: WalkArgs | 'inherit' | null; colorDuration?: number };
 
 function readColor(value: string | null) {
   return value && /^#[\da-f]{6}$/i.test(value) ? value : null;
@@ -105,6 +108,8 @@ function moveMatrix(matrix: Matrix, pivot: { x: number; y: number }, step: WalkS
 }
 
 export class StageMotion {
+  private readonly poseBaselines = new WeakMap<IScene, Map<number, { key: string; pose?: FigurePose | null }>>();
+  private poseDraft?: { owner: unknown; key: string; value: FigurePose };
   private readonly exitColors = new WeakMap<Container, FigureColors>();
   private readonly layer = new Container();
   public readonly wind: StageWind;
@@ -191,10 +196,58 @@ export class StageMotion {
   public figurePresent(key: string, file?: string) {
     const object = this.stage.getStageObjByKey(key);
     return Boolean(object?.pixiContainer?.children.length
-      && (!file || object.sourceUrl === file || object.sourceUrl.endsWith('/' + file)));
+      && (!file || object.sourceUrl === file || object.sourceUrl === assetSetter(file, fileType.figure) || object.sourceUrl.endsWith('/' + file)));
+  }
+
+  public poseData(key: string) {
+    const object = this.stage.getStageObjByKey(key);
+    if (object?.gltfRuntime) return object.gltfRuntime.poseData();
+    const sprite = object?.pixiContainer?.children[0];
+    if (object?.sourceType !== 'live2d' || !sprite) return null;
+    return this.wind.live2dBinding(sprite, key, object.sourceExt === 'json')?.getPose().data ?? null;
+  }
+
+  public applyPose(scene: IScene, key: string, line: number | undefined, raw: string | null,
+    show: boolean, exists: boolean, poseAt: number | null) {
+    const old = stageStateManager.getCalculationStageState().figureMetaData[key]?.bfxPose;
+    if (raw === null && !old) return;
+    if (line !== undefined && raw !== null) {
+      let lines = this.poseBaselines.get(scene);
+      if (!lines) this.poseBaselines.set(scene, lines = new Map());
+      lines.set(line, { key, pose: exists ? old : null });
+    }
+    let next: FigurePose | null = null;
+    if (show && raw && raw !== 'off') {
+      try {
+        const target = JSON.parse(decodeURIComponent(raw)) as PoseTarget;
+        next = startPose({ p: target.p ?? {}, d: target.d ?? {}, ms: target.ms ?? 0 },
+          exists ? old : undefined, exportTime() !== undefined ? poseAt ?? motionTime() : motionTime());
+      } catch (error) {
+        console.warn('无法读取 Live2D 自定义姿势', error);
+        return;
+      }
+    }
+    stageStateManager.setFigureMetaData([key, 'bfxPose', next, false]);
+    this.stage.requestLightingRender();
+  }
+
+  public pose(key: string) {
+    return this.poseDraft?.key === key ? this.poseDraft.value
+      : stageStateManager.getCalculationStageState().figureMetaData[key]?.bfxPose;
+  }
+
+  public updateCharacterPose(key: string, runtime: GltfCharacterRuntime) {
+    const pose = this.pose(key);
+    return runtime.setPose(pose, pose ? poseMix(pose, motionTime()) : 1);
   }
 
   public figure(owner: unknown, key: string, line: number, values: FigurePreviewValues) {
+    if (values.bfxPose) {
+      const entry = this.poseBaselines.get(WebGAL.sceneManager.sceneData.currentScene)?.get(line);
+      const from = entry?.key === key ? entry.pose : stageStateManager.getCalculationStageState().figureMetaData[key]?.bfxPose;
+      this.poseDraft = { owner, key, value: startPose(values.bfxPose.to, from, motionTime()) };
+      this.stage.requestLightingRender();
+    }
     if (colorKeys.some((channel) => channel in values)) {
       const scene = WebGAL.sceneManager.sceneData.currentScene;
       const entry = this.colorBaselines.get(scene)?.get(line);
@@ -248,6 +301,7 @@ export class StageMotion {
 
   public clear(owner: unknown) {
     let changed = this.wind.clear(owner);
+    if (this.poseDraft?.owner === owner) { this.poseDraft = undefined; changed = true; }
     if (this.colorDraft?.owner === owner) { this.colorDraft = undefined; changed = true; }
     if (this.walkDraft && this.walkDraft.owner === owner) { this.walkDraft = undefined; changed = true; }
     if (this.cameraDraft && this.cameraDraft.owner === owner) { this.cameraDraft = undefined; changed = true; }
@@ -362,6 +416,16 @@ export class StageMotion {
       if (sprite) {
         const exit = object.isExiting && this.exitColors.get(container);
         refreshLive2dPalette(sprite, exit || this.colors(object.key), now);
+        if (object.sourceType === 'live2d') {
+          const pose = exit ? exit.bfxPose : this.pose(object.key);
+          for (const child of container.children) {
+            const binding = this.wind.live2dBinding(child, object.key, object.sourceExt === 'json', !!pose);
+            const rig = pose ? binding?.getPose() : binding?.pose;
+            if (!rig) continue;
+            rig.state = pose;
+            if (pose) rig.mix = poseMix(pose, now);
+          }
+        }
       }
       const step = !object.isExiting && this.walk(object.key);
       const animated = this.walkTransforms.get(container);

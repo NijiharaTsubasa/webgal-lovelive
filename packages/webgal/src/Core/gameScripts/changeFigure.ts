@@ -44,6 +44,7 @@ export function changeFigure(sentence: ISentence): IPerform {
   let key = getStringArgByKey(sentence, 'id') ?? '';
   const isFreeFigure = key ? true : false;
   const id = key ? key : `fig-${pos}`;
+  const pose = getStringArgByKey(sentence, 'bfxPose');
   const walk = getStringArgByKey(sentence, 'walk');
   const hairColor = getStringArgByKey(sentence, 'hairColor');
   const irisColor = getStringArgByKey(sentence, 'irisColor');
@@ -55,6 +56,9 @@ export function changeFigure(sentence: ISentence): IPerform {
   const stageMotion = WebGAL.gameplay.pixiStage?.stageMotion;
   if (exists && (!content || (isFreeFigure && previousSource !== content))) {
     stageMotion?.rememberExitColors(id);
+  }
+  if (scene && (pose !== null || !content)) {
+    stageMotion?.applyPose(scene, id, sentence.startLine, pose, Boolean(content), exists, getNumberArgByKey(sentence, 'poseAt'));
   }
   if (scene && (walk !== null || hairColor !== null || irisColor !== null || !content)) {
     stageMotion?.applyWalk(

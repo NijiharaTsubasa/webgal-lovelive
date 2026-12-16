@@ -8,7 +8,7 @@ const PIXI = require('pixi.js');
 const ts = require('typescript');
 
 const sourceDir = path.resolve(__dirname, '../src/Core/controller/stage/pixi');
-const compiled = Object.fromEntries(['stageWind', 'stageWindLive2D'].map((moduleName) => [
+const compiled = Object.fromEntries(['stageWind', 'stageWindLive2D', 'stageFigurePose'].map((moduleName) => [
   './' + moduleName,
   ts.transpileModule(fs.readFileSync(path.join(sourceDir, moduleName + '.ts'), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
@@ -216,6 +216,7 @@ function makeLive2D(old, render) {
       ...common, getTransformedPoints: (i) => vertices[i], getIndexArray: indices,
       getParamFloat: (i) => values[i], setParamFloat: (i, value) => { values[i] = value; },
       getModelContext: () => ({
+        _$C2: () => ({ _$IP: 0 }), _$F2: [{ _$p2: () => ({ id: 'arm' }) }],
         _$pb: ids, _$qo: ids.length, update, getParamMin: () => -1, getParamMax: () => 1,
         getDrawData: () => ({ getTargetBaseDataID: () => 'not-torso' }),
       }),
@@ -228,7 +229,8 @@ function makeLive2D(old, render) {
       update, getParameterCount: () => values.length, getDrawableCount: () => vertices.length,
       getParameterValueByIndex: (i) => values[i], setParameterValueByIndex: (i, value) => { values[i] = value; },
       getParameterDefaultValue: () => 0, getParameterMinimumValue: () => -1, getParameterMaximumValue: () => 1,
-      getModel: () => ({ parameters: { ids }, drawables: { parentPartIndices: new Int16Array(4) } }),
+      getModel: () => ({ parameters: { ids }, drawables: { parentPartIndices: new Int16Array(4) },
+        parts: { ids: ['arm', 'body'], parentIndices: [1, -1] } }),
     };
     model.renderer = { drawModel: () => render(vertices) };
   }
@@ -302,3 +304,34 @@ for (const old of [true, false]) {
     assert.deepEqual(rig.vertices, afterUpdate);
   });
 }
+
+for (const old of [true, false]) test('Cubism ' + (old ? 2 : 4) + ' pose transitions and scoped part offsets', () => {
+  const stage = fixture().makeStage();
+  let rendered;
+  const { model, vertices, values, sdkUpdate, draw } = makeLive2D(old, points => { rendered = points[0].slice(); });
+  const pose = stage.live2dBinding({ internalModel: model }, 'hero', true).getPose();
+  assert.deepEqual(Array.from(pose.data.parts, p => p.id), old ? ['arm'] : ['arm', 'body']);
+  pose.state = {
+    from: { p: { OpaqueFringe: -.6 }, d: {} },
+    to: { p: {}, d: { arm: [10, 5, true], body: [2, 0, false] } },
+  };
+  pose.mix = .5;
+  sdkUpdate();
+  assert.equal(values[0], .2);
+  const base = vertices[0].slice();
+  assert.ok(Math.abs(base[2] - 3.2) < 1e-5);
+  draw();
+  const parentOffset = old ? 0 : 1.3;
+  assert.ok(Math.abs(rendered[0] - base[0] - parentOffset) < 1e-5);
+  // The pin spans every mesh of the part, including the longer third mesh.
+  const u = base[5] / vertices[2][9] * 1.3;
+  const weight = u * u * (3 - 2 * u);
+  assert.ok(Math.abs(rendered[4] - base[4] - parentOffset - 6.5 * weight) < 1e-5);
+  assert.ok(Math.abs(rendered[5] - base[5] - (old ? 3.25 : -3.25) * weight) < 1e-5);
+  assert.deepEqual(vertices[0], base);
+  pose.state = null;
+  sdkUpdate();
+  draw();
+  assert.deepEqual(rendered, vertices[0]);
+  assert.ok(Math.abs(rendered[2] - 4.8) < 1e-5);
+});

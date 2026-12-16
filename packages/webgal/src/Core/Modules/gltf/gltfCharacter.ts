@@ -1,3 +1,4 @@
+import type { FigurePose } from '../stage/stageInterface';
 import { webgalStore } from '@/store/store';
 import type { CharacterWindSampler, OffscreenCharacter } from 'webgal-lovelive-gltf-renderer';
 import type { BlinkParam, FocusParam } from '@/Core/live2DCore';
@@ -98,6 +99,30 @@ export class GltfCharacterRuntime {
     this.expression = initial.expression;
     this.focus = initial.focus && { ...initial.focus };
   }
+  private poseInfo?: Awaited<ReturnType<OffscreenCharacter['getLive2DPoseData']>>;
+  private readingPose = false;
+  private pose?: FigurePose | null;
+  private mix = 1;
+
+  // Terre polls the same synchronous API for both native Live2D and glTF sprites.
+  public poseData() {
+    if (!this.poseInfo && !this.readingPose && this.isReady) {
+      this.readingPose = true;
+      this.character.getLive2DPoseData().then(data => {
+        if (this.isActive) this.poseInfo = data;
+      }).catch(error => console.error('读取立绘参数失败', error)).finally(() => { this.readingPose = false; });
+    }
+    return this.poseInfo ?? null;
+  }
+
+  public setPose(pose: FigurePose | null | undefined, mix: number) {
+    if (!pose && !this.pose) return;
+    if (this.pose === pose && mix === this.mix) return;
+    this.pose = pose;
+    this.mix = mix;
+    return this.character.setLive2DPoseParameters(pose?.to.p ?? null, pose?.from?.p, mix);
+  }
+
   public get portraitSource() { return this.character; }
   public get canvas(): HTMLCanvasElement {
     return this.character.canvas;
@@ -127,6 +152,7 @@ export class GltfCharacterRuntime {
   }
   public setMotion(name: string) {
     if (this.motion === name) return;
+    this.poseInfo = undefined;
     this.motion = name;
     this.enqueue('motion', () => this.character.setMotion(name));
   }
@@ -172,6 +198,7 @@ export class GltfCharacterRuntime {
 
   public dispose() {
     if (this.disposed) return;
+    this.setPose(null, 0);
     this.disposed = true;
     this.active = false;
     if (this.release) this.release();

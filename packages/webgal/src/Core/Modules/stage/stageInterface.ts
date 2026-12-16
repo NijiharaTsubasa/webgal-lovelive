@@ -207,9 +207,23 @@ export interface ILive2DFocus {
 export interface IFigureMetadata {
   zIndex?: number;
   blendMode?: string;
+  bfxPose?: FigurePose | null;
   bfxWalk?: FigureWalk | null;
   hairColor?: Live2dColor;
   irisColor?: Live2dColor;
+}
+
+export interface PoseTarget {
+  p: Record<string, number>;
+  d: Record<string, [number, number, boolean?]>;
+  ms: number;
+}
+
+export interface FigurePose {
+  from?: PoseTarget;
+  to: PoseTarget;
+  start: number;
+  session: number;
 }
 
 export interface FigureWalk {

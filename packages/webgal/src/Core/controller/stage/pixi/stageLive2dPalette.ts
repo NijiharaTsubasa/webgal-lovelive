@@ -215,9 +215,10 @@ export async function prepareLive2dPaletteModel(sprite: Live2DModel, internal: I
     const displayInfo = model.settings.json.FileReferences.DisplayInfo;
     if (displayInfo) {
       const { Live2DLoader } = await import('pixi-live2d-display-webgal');
-      const info = await Live2DLoader.load<{ Parts?: Array<{ Id: string; Name: string }> }>(
+      const info = await Live2DLoader.load<{ Parameters?: Array<{ Id: string; Name: string }>; Parts?: Array<{ Id: string; Name: string }> }>(
         { settings: model.settings, url: displayInfo, type: 'json', target: sprite },
       ).catch(() => null);
+      Object.assign(model.settings, { bfxParameters: info?.Parameters, bfxParts: info?.Parts });
       const parts = info?.Parts;
       if (Array.isArray(parts)) for (const part of parts) {
         if (typeof part?.Id === 'string' && typeof part.Name === 'string') labels.set(part.Id, part.Name);

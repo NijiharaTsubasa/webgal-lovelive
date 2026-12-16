@@ -706,6 +706,9 @@ export default class PixiStage {
         const render = offlineExportHost?.shouldRenderGltfFrames?.() !== false;
         const speed = app?.ticker.speed ?? 1;
         const delta = ((app?.ticker.elapsedMS ?? 0) * speed) / 1000;
+        if (!object.isExiting) {
+          this.stageMotion.updateCharacterPose(object.key, runtime)?.catch(error => logger.error('glTF pose failed', error));
+        }
         runtime.update(delta, render, !object.isExiting ? windForFrame?.(delta, speed) : undefined);
         if (render) texture.baseTexture.update();
       } catch (error) {
@@ -753,6 +756,10 @@ export default class PixiStage {
           });
           const mouth = this.getCurrentMouthValue(object.key);
           loaded.setMouth(mouth === null ? null : mouth < 50 ? 0 : Math.min(1, (mouth - 50) / 50));
+        }
+        if (!object.isExiting) {
+          const pendingPose = this.stageMotion.updateCharacterPose(object.key, loaded);
+          if (pendingPose) await pendingPose;
         }
         if (!alreadyPrepared) await loaded.prepare();
         if (disposed || !this.getStageObjByUuid(object.uuid)) {

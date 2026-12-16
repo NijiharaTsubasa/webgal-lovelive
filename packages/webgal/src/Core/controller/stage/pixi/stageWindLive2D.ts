@@ -3,7 +3,9 @@ import type {
 } from 'pixi-live2d-display-webgal';
 import { accessoryWind, clothTipMotion, clothWind, windAmount, windSeed, windTargetStrength, type WindSample } from './stageWind';
 
-type CubismInternalModel = Cubism2InternalModel | Cubism4InternalModel;
+import { Live2DPose } from './stageFigurePose';
+
+export type CubismInternalModel = Cubism2InternalModel | Cubism4InternalModel;
 type PhysicsJson = {
   physics_hair?: { label?: string; targets?: { id: string }[] }[];
   Meta?: { PhysicsDictionary?: { Id: string; Name: string }[] };
@@ -50,7 +52,7 @@ type Cubism2Context = Omit<ReturnType<Cubism2Core['getModelContext']>, 'getDrawD
   getDrawData(index: number): { getTargetBaseDataID(): unknown } | null;
   update(): void;
 };
-type Rig = {
+export type Rig = {
   old: boolean;
   height: number;
   ids: ArrayLike<unknown>;
@@ -72,7 +74,7 @@ function isCubism2(inner: CubismInternalModel): inner is Cubism2InternalModel {
   return 'getModelContext' in inner.coreModel;
 }
 
-function createRig(inner: CubismInternalModel): Rig {
+export function createRig(inner: CubismInternalModel): Rig {
   if (isCubism2(inner)) {
     const model = inner.coreModel as Cubism2Core;
     const ctx = model.getModelContext() as Cubism2Context;
@@ -508,19 +510,25 @@ function deformWind(map: WindMap, wind: WindSample, seed: number) {
   }
 }
 
-export type Live2DWindBinding = { readonly liftReachPixels: number };
+export type Live2DWindBinding = { readonly liftReachPixels: number; pose?: Live2DPose; getPose(): Live2DPose };
 
 export function bindLive2DWind(sprite: Live2DModel, key: string, sample: () => WindSample | undefined): Live2DWindBinding | undefined {
   const inner = sprite.internalModel as CubismInternalModel;
   if (!inner.coreModel) return undefined;
   const seed = windSeed(key);
   let map: WindMap | undefined;
+  const pixelsPerUnit = isCubism2(inner) ? 1 : inner.pixelsPerUnit;
+  const binding: Live2DWindBinding = {
+    get liftReachPixels() { return (map?.liftReach ?? 0) * pixelsPerUnit; },
+    getPose() { return this.pose ??= new Live2DPose(inner, createRig(inner)); },
+  };
   function targetWind() {
     const wind = sample();
     const strength = wind && windTargetStrength(wind, key);
     return wind && strength ? { ...wind, strength } : undefined;
   }
   inner.on('beforeModelUpdate', () => {
+    binding.pose?.applyParameters();
     const wind = targetWind();
     if (!wind) return;
     map ??= buildWindMap(createRig(inner), physicsLabels.get(inner));
@@ -528,16 +536,19 @@ export function bindLive2DWind(sprite: Live2DModel, key: string, sample: () => W
   });
   function drawWithWind(draw: () => void) {
     const wind = map && targetWind();
-    if (!map || !wind) return draw();
+    const pose = binding.pose;
+    if ((!map || !wind) && !pose?.state) return draw();
     try {
-      deformWind(map, wind, seed);
+      pose?.moveParts();
+      if (map && wind) deformWind(map, wind, seed);
       draw();
     } finally {
-      for (const entry of map.entries) {
+      if (map && wind) for (const entry of map.entries) {
         if (!entry.active) continue;
         map.rig.points(entry.index).set(entry.saved);
         entry.active = false;
       }
+      pose?.restore();
     }
   }
   if (isCubism2(inner)) {
@@ -550,6 +561,5 @@ export function bindLive2DWind(sprite: Live2DModel, key: string, sample: () => W
     const draw = renderer.drawModel;
     renderer.drawModel = () => drawWithWind(() => draw.call(renderer));
   }
-  const pixelsPerUnit = isCubism2(inner) ? 1 : inner.pixelsPerUnit;
-  return { get liftReachPixels() { return (map?.liftReach ?? 0) * pixelsPerUnit; } };
+  return binding;
 }

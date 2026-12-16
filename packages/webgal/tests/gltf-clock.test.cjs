@@ -22,7 +22,9 @@ function visit(node) {
 }
 visit(source);
 assert.ok(tickExpression, 'glTF ticker callback must exist');
-const makeTick = new Function('app', 'runtime', 'texture', 'disposed', 'fail', 'offlineExportHost', 'object = {}', 'windForFrame', `return ${tickExpression};`);
+const tickFactory = new Function('app', 'runtime', 'texture', 'disposed', 'fail', 'offlineExportHost', 'object = {}', 'windForFrame', `return ${tickExpression};`);
+
+const makeTick = tickFactory.bind({ stageMotion: { updateCharacterPose() {} } });
 
 test('glTF consumes uncapped Pixi elapsed time and speed without changing other ticker listeners', () => {
   for (const speed of [0, .5, 1, 2, -1]) {

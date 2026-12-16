@@ -1,4 +1,4 @@
-import type { Container } from 'pixi.js';
+import type { Container, DisplayObject } from 'pixi.js';
 import type { CharacterWind, CharacterWindSampler } from 'webgal-lovelive-gltf-renderer';
 import type { Live2DModel } from 'pixi-live2d-display-webgal';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
@@ -259,6 +259,18 @@ export class StageWind {
     };
   }
 
+  // Pose and wind share one pair of SDK hooks so draw-time changes unwind in reverse order.
+  public live2dBinding(child: DisplayObject, key: string, enableWind: boolean, create = true) {
+    const sprite = child as Live2DModel;
+    if (!sprite.internalModel || sprite.destroyed) return;
+    let binding = this.live2d.get(sprite);
+    if (!binding && create) {
+      binding = bindLive2DWind(sprite, key, () => enableWind ? this.sample() : undefined);
+      if (binding) this.live2d.set(sprite, binding);
+    }
+    return binding;
+  }
+
   public refresh(now = motionTime()) {
     const wind = this.sample(now);
     const figures = this.stage.figureObjects;
@@ -267,12 +279,7 @@ export class StageWind {
         const container = figure.pixiContainer;
         if (!container) continue;
         if (figure.sourceType === 'live2d' && figure.sourceExt === 'json') {
-          for (const child of container.children) {
-            const sprite = child as Live2DModel;
-            if (!sprite.internalModel || sprite.destroyed || this.live2d.has(sprite)) continue;
-            const binding = bindLive2DWind(sprite, figure.key, () => this.sample());
-            if (binding) this.live2d.set(sprite, binding);
-          }
+          for (const child of container.children) this.live2dBinding(child, figure.key, true);
           continue;
         }
         if ((figure.sourceType !== 'img' && figure.sourceType !== 'gif') || figure.sourceExt === 'json') continue;
