@@ -30,6 +30,7 @@ export async function characterOptions(url: string, width: number, height: numbe
     indexUrl: resourceCatalog.indexUrl,
     resourceCatalog,
     runtime: globalThis,
+    live2dNaturalMotion: globalThis.__bfxFigureSway ? 'breathAndSway' as const : 'breath' as const,
     meshClothEnabled: webgalStore.getState().userData.optionData.meshClothEnabled === true,
     motion: '',
     expression: '',
