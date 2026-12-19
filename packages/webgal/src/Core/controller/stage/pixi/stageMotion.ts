@@ -7,6 +7,7 @@ import type { FigureWalk, FigurePose, PoseTarget } from '@/Core/Modules/stage/st
 import type { IScene } from '@/Core/controller/scene/sceneInterface';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
 import { WebGAL } from '@/Core/WebGAL';
+import { bfxPickFigure } from './stageLive2dPalettePick';
 import { StageWind } from './stageWind';
 import {
   hasLive2dPaletteAnimation, refreshLive2dPalette, startLive2dColor, type Live2dColor,
@@ -86,8 +87,10 @@ type FigureMotion = FigureColors & { bfxPose?: FigurePose | null; bfxWalk?: Figu
 type ColorArgs = Partial<Record<(typeof colorKeys)[number], string | null>>;
 type FigurePreviewValues = ColorArgs & { bfxPose?: { to: PoseTarget }; bfxWalk?: WalkArgs | 'inherit' | null; colorDuration?: number };
 
-function readColor(value: string | null) {
-  return value && /^#[\da-f]{6}$/i.test(value) ? value : null;
+function readColor(value: string | null, channel: typeof colorKeys[number]) {
+  if (!value) return null;
+  const color = channel === 'hairColor' ? value.split('@')[0] : value;
+  return /^#[\da-f]{6}$/i.test(color) || /^grad(?:,\d+(?:\.\d+)?)?(?:,#[\da-f]{6}){2,5}$/i.test(color) ? value : null;
 }
 
 type WalkSample = ReturnType<typeof sampleWalk>;
@@ -200,6 +203,13 @@ export class StageMotion {
       && (!file || object.sourceUrl === file || object.sourceUrl === assetSetter(file, fileType.figure) || object.sourceUrl.endsWith('/' + file)));
   }
 
+  public pickParts(key: string, file: string) {
+    const object = this.stage.getStageObjByKey(key);
+    if (!object || !this.figurePresent(key, file)) throw new Error('请等当前立绘在预览中显示后再选块。');
+    if (object.sourceType !== 'live2d') throw new Error('选块染色仅适用于 Live2D 立绘。');
+    return bfxPickFigure(this.stage, object);
+  }
+
   public poseData(key: string) {
     const object = this.stage.getStageObjByKey(key);
     if (object?.gltfRuntime) return object.gltfRuntime.poseData();
@@ -266,13 +276,13 @@ export class StageMotion {
         if (!(channel in values)) continue;
         const value = values[channel];
         if (value === 'inherit') colors[channel] = base?.[channel];
-        else if (duration <= 0) colors[channel] = readColor(value ?? null);
+        else if (duration <= 0) colors[channel] = readColor(value ?? null, channel);
         else if (prior?.wanted[channel] === value && prior?.wanted.colorDuration === duration) {
           colors[channel] = prior.values[channel];
         } else {
           const from = prior && prior.wanted[channel] !== value && prior.wanted[channel] !== 'inherit'
             ? prior.values[channel] : base?.[channel];
-          colors[channel] = startLive2dColor(from, readColor(value ?? null), duration, now);
+          colors[channel] = startLive2dColor(from, readColor(value ?? null, channel), duration, now);
         }
       }
       this.colorDraft = { owner, key, line, values: colors, wanted: values };
@@ -363,7 +373,7 @@ export class StageMotion {
     for (const channel of colorKeys) {
       const value = values[channel];
       if ((keep && value === 'inherit') || ((value == null || !show) && (!meta?.[channel] || keep))) continue;
-      const next = show ? readColor(value ?? null) : null;
+      const next = show ? readColor(value ?? null, channel) : null;
       const now = exportTime() === undefined ? motionTime() : colorAt ?? motionTime();
       const color = show && value != null && duration > 0
         ? startLive2dColor(keep ? meta?.[channel] : null, next, duration, now) : next;
@@ -422,10 +432,11 @@ export class StageMotion {
       const sprite = container.children[0];
       const exit = object.isExiting && this.exitMotion.get(container);
       if (sprite) {
-        refreshLive2dPalette(sprite, exit || this.colors(object.key), now);
         if (object.sourceType === 'live2d') {
           const pose = exit ? exit.bfxPose : this.pose(object.key);
+          const palette = exit || this.colors(object.key);
           for (const child of container.children) {
+            refreshLive2dPalette(child, palette, now);
             const binding = this.wind.live2dBinding(child, object.key, object.sourceExt === 'json', !!pose);
             const rig = pose ? binding?.getPose() : binding?.pose;
             if (!rig) continue;

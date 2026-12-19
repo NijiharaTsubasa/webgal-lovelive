@@ -905,6 +905,7 @@ export default class PixiStage {
         const modelPath = modelConfigs[i].path;
         const model = result.value;
         if (!model) continue;
+        Object.assign(model.internalModel, { bfxPartIndex: i });
         // 暂时隐藏模型，等全部模型加载后再统一显示
         model.visible = false;
         this.setContainerInitialPosition({
@@ -1141,6 +1142,7 @@ export default class PixiStage {
               }
               const modelInfo = modelInfos[i];
               const model = result.value;
+              Object.assign(model.internalModel, { bfxPartIndex: i });
               model.zIndex = i;
               stage.setContainerInitialPosition({
                 container: thisFigureContainer,

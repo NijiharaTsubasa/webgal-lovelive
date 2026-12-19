@@ -1,9 +1,9 @@
 import { BaseTexture, type Renderer } from 'pixi.js';
 import type { Cubism2InternalModel, Cubism4InternalModel, InternalModel, Live2DModel } from 'pixi-live2d-display-webgal';
-import { cubism2PaletteMeshes, cubism4PaletteMeshes, type PaletteMesh } from './stageLive2dPaletteMeshes';
-import { drawWithPaletteShader, type PaletteFadeSample } from './stageLive2dPaletteShader';
+import { bfxSignature, paletteMeshes, type PaletteMesh } from './stageLive2dPaletteMeshes';
+import { drawWithPaletteShader, fixedGradient, type GradientSample, type PaletteFadeSample } from './stageLive2dPaletteShader';
 
-// Palette behavior adapted from the 北风的猫5306 WebVideo+ 1.1 MyGO runtime.
+// Palette behavior adapted from the 北风的猫5306 WebVideo+ 1.2 MyGO runtime.
 export interface Live2dColorFade {
   from: string | null;
   coverage: number;
@@ -28,6 +28,9 @@ export function startLive2dColor(previous: Live2dColor | undefined, to: string |
   let coverage = from ? 1 : 0;
   if (previous && typeof previous === 'object') {
     const progress = colorProgress(previous, now);
+    if (/^grad,|@/.test(previous.from ?? '') || /^grad,|@/.test(previous.to ?? '')) {
+      return startLive2dColor(progress < .5 ? previous.from : previous.to, to, duration, now);
+    }
     const priorWeight = previous.coverage * (1 - progress);
     const targetWeight = previous.to ? progress : 0;
     coverage = priorWeight + targetWeight;
@@ -65,7 +68,8 @@ interface PaletteCache {
   context: number;
   atlases: Map<string, BaseTexture>;
   current: Map<Float32Array, WebGLTexture>;
-  previous: Map<Float32Array, { channel: PaletteChannel; tint?: WebGLTexture }>;
+  gradients: NonNullable<GradientSample['current']>[];
+  samples: Map<Float32Array, { channel: PaletteChannel; tint?: WebGLTexture; gradient: GradientSample }>;
 }
 
 interface ModelPalette {
@@ -138,6 +142,13 @@ function prepareAtlases(state: ModelPalette, sprite: Live2DModel, renderer: Rend
   const { hairColor, irisColor } = colors;
   const key = JSON.stringify([hairColor.color, irisColor.color, hairColor.previous, irisColor.previous]);
   const context = renderer.CONTEXT_UID;
+  // Cubism 4 can replace UV views when a second model expands its WASM heap.
+  const core = (model as Cubism4InternalModel | Cubism2InternalModel).coreModel;
+  const first = state.meshes?.[0];
+  if (first && 'getDrawableVertexUvs' in core && first.uv !== core.getDrawableVertexUvs(first.i)) {
+    for (const mesh of state.meshes!) mesh.uv = core.getDrawableVertexUvs(mesh.i);
+    destroyAtlases(state);
+  }
   if (state.cache?.key === key && state.cache.context === context) {
     for (const atlas of state.cache.atlases.values()) atlas.touched = renderer.textureGC.count;
     // Pixi can evict GL textures while the sprite remains hidden. Re-upload
@@ -145,10 +156,11 @@ function prepareAtlases(state: ModelPalette, sprite: Live2DModel, renderer: Rend
     if ([...state.cache.atlases.values()].every((atlas) => atlas._glTextures[context])) return;
   }
   destroyAtlases(state);
-  const cache: PaletteCache = { key, context, atlases: new Map(), current: new Map(), previous: new Map() };
+  const cache: PaletteCache = { key, context, atlases: new Map(), current: new Map(), gradients: [], samples: new Map() };
   state.cache = cache;
   const texture = (mesh: PaletteMesh, color: string | null, coverage = 1) => {
-    if (!color) return undefined;
+    if (!color || color[0] !== '#') return undefined;
+    if (color[7] === '@') color = color.slice(0, 7);
     const atlasKey = `${color}:${mesh.slot}:${mesh.kind === 'brow'}:${coverage}`;
     let atlas = cache.atlases.get(atlasKey);
     if (!atlas) {
@@ -163,12 +175,35 @@ function prepareAtlases(state: ModelPalette, sprite: Live2DModel, renderer: Rend
     }
     return atlas._glTextures[context]?.texture;
   };
-  for (const mesh of state.meshes ?? []) {
-    const channel = mesh.kind === 'iris' ? 'irisColor' : 'hairColor';
+  const inner = model as (Cubism2InternalModel | Cubism4InternalModel) & { bfxPartIndex?: number };
+  const meshes = state.meshes ?? [];
+  const regionOf = (value?: string | null) => {
+    if (!value?.includes('@')) return null;
+    const prefix = (inner.bfxPartIndex ?? 0) + '.' + bfxSignature(inner) + '.';
+    const row = value.slice(value.indexOf('@') + 1).split('~').find(v => v.startsWith(prefix));
+    return new Set(row ? row.slice(prefix.length).split('.').map(Number) : []);
+  };
+  for (const channel of ['hairColor', 'irisColor'] as const) {
     const { color, previous } = colors[channel];
-    const tint = texture(mesh, color);
-    if (tint) cache.current.set(mesh.uv, tint);
-    if (previous) cache.previous.set(mesh.uv, { channel, tint: texture(mesh, previous.from, previous.coverage) });
+    const region = channel === 'hairColor' ? regionOf(color) : null;
+    const fromRegion = channel === 'hairColor' ? regionOf(previous?.from) : null;
+    const current = fixedGradient(color, region);
+    const old = fixedGradient(previous?.from ?? null, fromRegion);
+    if (current) cache.gradients.push(current);
+    if (old) cache.gradients.push(old);
+    for (const mesh of meshes) {
+      if ((mesh.kind === 'iris') !== (channel === 'irisColor')) continue;
+      const omit = region && !region.has(mesh.i);
+      const omitFrom = fromRegion && !fromRegion.has(mesh.i);
+      if (omit && (!previous || omitFrom || !previous.from)) continue;
+      const tint = !omit && texture(mesh, color);
+      if (tint) cache.current.set(mesh.uv, tint);
+      if (previous || current) cache.samples.set(mesh.uv, {
+        channel,
+        tint: previous && !omitFrom ? texture(mesh, previous.from, previous.coverage) : undefined,
+        gradient: { inner, meshes, mesh, current: omit ? undefined : current, previous: omitFrom ? undefined : old },
+      });
+    }
   }
 }
 
@@ -176,11 +211,13 @@ function drawPaletteMesh(
   state: ModelPalette, textures: Record<number, WebGLTexture>, slot: number, uv: Float32Array, draw: () => void,
 ) {
   const tint = state.cache?.current.get(uv);
-  const previous = state.cache?.previous.get(uv);
+  const previous = state.cache?.samples.get(uv);
   if (!tint && !previous) return draw();
   const original = textures[slot];
   const from = previous?.tint ?? original;
-  if (previous && from && state.colors) state.fade = { texture: from, weight: state.colors[previous.channel].previousWeight };
+  if (previous && from && state.colors) {
+    state.fade = { texture: from, weight: state.colors[previous.channel].previousWeight, gradient: previous.gradient };
+  }
   if (tint && original) textures[slot] = tint;
   try {
     draw();
@@ -208,10 +245,9 @@ export async function prepareLive2dPaletteModel(sprite: Live2DModel, internal: I
       if (!state.cache || this.clipBufPre_clipContextMask) return drawMesh.apply(this, args);
       return drawPaletteMesh(state, this.textures, args[0], args[4], () => drawMesh.apply(this, args));
     };
-    state = { findMeshes: () => cubism2PaletteMeshes(model) };
+    state = { findMeshes: () => paletteMeshes(model, sprite) };
   } else if ('renderer' in internal) {
     const model = internal as Cubism4InternalModel;
-    const labels = new Map<string, string>();
     const displayInfo = model.settings.json.FileReferences.DisplayInfo;
     if (displayInfo) {
       const { Live2DLoader } = await import('pixi-live2d-display-webgal');
@@ -219,17 +255,13 @@ export async function prepareLive2dPaletteModel(sprite: Live2DModel, internal: I
         { settings: model.settings, url: displayInfo, type: 'json', target: sprite },
       ).catch(() => null);
       Object.assign(model.settings, { bfxParameters: info?.Parameters, bfxParts: info?.Parts });
-      const parts = info?.Parts;
-      if (Array.isArray(parts)) for (const part of parts) {
-        if (typeof part?.Id === 'string' && typeof part.Name === 'string') labels.set(part.Id, part.Name);
-      }
     }
     const drawMesh = model.renderer.drawMesh;
     model.renderer.drawMesh = function (...args) {
       if (!state.cache || this.getClippingContextBufferForMask()) return drawMesh.apply(this, args);
       return drawPaletteMesh(state, this.getBindedTextures(), args[0], args[5], () => drawMesh.apply(this, args));
     };
-    state = { findMeshes: () => cubism4PaletteMeshes(model, labels) };
+    state = { findMeshes: () => paletteMeshes(model, sprite) };
   } else {
     return;
   }
@@ -249,7 +281,8 @@ export async function prepareLive2dPaletteModel(sprite: Live2DModel, internal: I
   const draw = internal.draw;
   internal.draw = function (gl) {
     if (renderer) prepareAtlases(state, sprite, renderer, internal);
-    const fade = state.cache?.previous.size ? () => state.fade : undefined;
+    for (const dye of state.cache?.gradients ?? []) dye.band = dye.rightBand = undefined;
+    const fade = state.cache?.samples.size ? () => state.fade : undefined;
     drawWithPaletteShader(gl, () => draw.call(this, gl), fade);
   };
 }
