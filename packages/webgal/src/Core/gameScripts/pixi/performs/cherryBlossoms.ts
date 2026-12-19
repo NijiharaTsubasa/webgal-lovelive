@@ -29,7 +29,7 @@ const pixiCherryBlossoms = (
   if (options?.preview) tickerKey += ':preview';
   if (options) {
     const count = Math.round(total * options.density);
-    const near = Math.ceil(count * (options.front ?? (total === 3000 ? 1 / 3 : 0.25)));
+    const near = Math.ceil(count * (options.front ?? 0.25));
     maxNumber = containerType === 'foreground' ? near : count - near;
     scale *= options.size;
     angle += options.angle;
@@ -113,8 +113,8 @@ const pixiCherryBlossoms = (
       container.alpha = options.alpha(elapsed * 1000, 0);
       delta *= options.speed;
     }
-    const currentTime = options?.time
-      ? options.time()
+    const currentTime = options?.preview
+      ? options.time!()
       : options && options.speed !== 1
       ? elapsed * options.speed
       : Date.now() / 1000;

@@ -121,15 +121,15 @@ test('cancelled audio initialization cannot later start voice, mouth or blink ca
   assert.equal(timers.size, 0);
 });
 
-test('one dialogue animates each present speaker once and releases both on stop', t => {
-  const f = fixture(t, { figureId: 'a+absent+b+a', position: '' });
+test('group speech drives each ID, including a model with no recorded texture animation', t => {
+  const f = fixture(t, { figureId: 'a+unregistered+b', position: '' });
   f.state().figureAssociatedAnimation = [{ targetId: 'a' }, { targetId: 'b' }];
   const perform = f.say();
   f.commit(); perform.startFunction(); f.frame();
-  assert.deepEqual(f.writes.slice(-2).map(([id]) => id), ['a', 'b']);
+  assert.deepEqual(f.writes.slice(-3).map(([id]) => id), ['a', 'unregistered', 'b']);
   assert.equal(f.writes.at(-1)[1], f.writes.at(-2)[1]);
   perform.stopFunction();
-  assert.deepEqual(f.writes.slice(-2), [['reset', 'a'], ['reset', 'b']]);
+  assert.deepEqual(f.writes.slice(-3), [['reset', 'a'], ['reset', 'unregistered'], ['reset', 'b']]);
 });
 
 test('a mounted literal ID containing + takes precedence over a speaker group', t => {
@@ -143,20 +143,26 @@ test('a mounted literal ID containing + takes precedence over a speaker group', 
 
 test('a voice finishing after another line only releases speakers it still owns', () => {
   const writes = [];
+  const blinks = [];
   const pixiStage = {
     setModelMouthY: (key, value) => writes.push([key, value]),
     resetMouthY: key => writes.push([key, null]),
     performMouthSyncAnimation() {},
+    performBlinkAnimation: key => blinks.push(key),
   };
+  const state = { freeFigure: [], figureAssociatedAnimation: [{ targetId: 'a' }, { targetId: 'b' }] };
   const { beginSpeech } = loadScript(path.resolve(__dirname, '../src/Core/gameScripts/vocal/speakers.ts'), {
     '@/Core/WebGAL': { WebGAL: { gameplay: { pixiStage } } },
+    '@/Core/Modules/stage/stageStateManager': { stageStateManager: { getCalculationStageState: () => state } },
   }).exports;
-  const state = { freeFigure: [], figureAssociatedAnimation: [{ targetId: 'a' }, { targetId: 'b' }] };
-  const voice = beginSpeech('a+b', state, 'center');
-  const next = beginSpeech('b', state, 'center');
+  const voice = beginSpeech('a+b', state, 'center', true);
+  voice.blink('closed');
   voice.mouth(80, 'open');
+  const next = beginSpeech('b', state, 'center');
+  voice.mouth(95, 'open');
   next.mouth(60, 'closed');
   voice.stop();
   next.stop();
-  assert.deepEqual(writes, [['a', 80], ['b', 60], ['a', null], ['b', null]]);
+  assert.deepEqual(writes, [['a', 50], ['b', 50], ['a', 80], ['b', 80], ['a', 95], ['b', 60], ['a', null], ['b', null]]);
+  assert.deepEqual(blinks, ['a', 'b']);
 });

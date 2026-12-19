@@ -1,36 +1,252 @@
 [
-  { "id": "bfDownpour", "kind": "downpour", "count": 600, "spectacle": true },
-  { "id": "bfDownpour2", "kind": "downpour2", "count": 640, "spectacle": true },
-  { "id": "bfSunDust", "kind": "sunDust", "count": 68 },
-  { "id": "bfLeafShade", "kind": "leafShade", "count": 14 },
-  { "id": "bfSunFlare", "kind": "sunFlare", "count": 15 },
-  { "id": "bfFog", "kind": "fog", "count": 16 },
-  { "id": "bfWindowRain", "kind": "windowRain", "count": 154 },
-  { "id": "bfFireflies", "kind": "fireflies", "count": 86 },
-  { "id": "bfAutumnLeaves", "kind": "leaves", "count": 48 },
-  { "id": "bfRosePetals", "kind": "petals", "count": 62 },
-  { "id": "bfOldFilm", "kind": "oldFilm", "count": 30 },
-  { "id": "bfStardust", "kind": "stardust", "count": 96 },
-  { "id": "bfHearts", "kind": "hearts", "count": 45 },
-  { "id": "bfFocusLines", "kind": "focusLines", "count": 150 },
-  { "id": "bfPressure", "kind": "pressure", "count": 84 },
-  { "id": "bfPenlights", "kind": "penlights", "count": 148 },
-  { "id": "bfGoldenStage", "kind": "goldenStage", "count": 190, "spectacle": true },
-  { "id": "bfConfetti", "kind": "confetti", "count": 108 },
-  { "id": "bfFireworks", "kind": "fireworks", "count": 5 },
-  { "id": "bfSignal", "kind": "signal", "count": 30 },
-  { "id": "bfThunderstorm", "kind": "thunder", "count": 230, "spectacle": true },
-  { "id": "bfDandelion", "kind": "dandelion", "count": 38 },
-  { "id": "bfBubbles", "kind": "bubbles", "count": 40 },
-  { "id": "bfBlueButterflies", "kind": "butterflies", "count": 26 },
-  { "id": "bfEmbers", "kind": "embers", "count": 96 },
-  { "id": "bfShootingStars", "kind": "meteors", "count": 12 },
-  { "id": "bfPrismBokeh", "kind": "prism", "count": 86, "spectacle": true },
-  { "id": "bfMeteorStorm", "kind": "meteorStorm", "count": 40, "spectacle": true },
-  { "id": "bfButterflyDream", "kind": "butterflyDream", "count": 110, "spectacle": true },
-  { "id": "bfPetalVortex", "kind": "petalStorm", "count": 230, "spectacle": true },
-  { "id": "bfAuroraCurtain", "kind": "aurora", "count": 100, "spectacle": true },
-  { "id": "bfGalaxyVortex", "kind": "galaxy", "count": 320, "spectacle": true },
-  { "id": "bfArcaneCircle", "kind": "magic", "count": 160, "spectacle": true },
-  { "id": "bfWarpTunnel", "kind": "warp", "count": 190, "spectacle": true }
+  {
+    "id": "bfDownpour",
+    "label": "瓢泼大雨",
+    "kind": "downpour",
+    "count": 600,
+    "spectacle": true,
+    "scene": "街头暴雨、风雨赶路、隔雨相望"
+  },
+  {
+    "id": "bfDownpour2",
+    "label": "瓢泼大雨2",
+    "kind": "downpour2",
+    "count": 640,
+    "spectacle": true,
+    "scene": "街道雨幕、人物近景、风雨纵深"
+  },
+  {
+    "id": "bfSunDust",
+    "label": "晨光浮尘",
+    "kind": "sunDust",
+    "count": 68,
+    "scene": "教室、窗边、清晨、温暖日常"
+  },
+  {
+    "id": "bfLeafShade",
+    "label": "树影斑驳",
+    "kind": "leafShade",
+    "count": 14,
+    "scene": "林荫路、校园、午后"
+  },
+  {
+    "id": "bfSunFlare",
+    "label": "夕阳镜头光晕",
+    "kind": "sunFlare",
+    "count": 15,
+    "scene": "逆光、海边、告别"
+  },
+  {
+    "id": "bfFog",
+    "label": "流动薄雾",
+    "kind": "fog",
+    "count": 16,
+    "scene": "清晨、林间、夜路"
+  },
+  {
+    "id": "bfWindowRain",
+    "label": "窗上雨痕",
+    "kind": "windowRain",
+    "count": 154,
+    "scene": "雨天室内、隔窗对话、车窗"
+  },
+  {
+    "id": "bfFireflies",
+    "label": "金色萤火",
+    "kind": "fireflies",
+    "count": 86,
+    "scene": "夏夜、森林、回忆、温柔的夜景"
+  },
+  {
+    "id": "bfAutumnLeaves",
+    "label": "秋叶飘落",
+    "kind": "leaves",
+    "count": 48,
+    "scene": "秋日街道、校园、旅途、怀旧"
+  },
+  {
+    "id": "bfRosePetals",
+    "label": "玫瑰花雨",
+    "kind": "petals",
+    "count": 62,
+    "scene": "告白、浪漫、舞台、婚礼"
+  },
+  {
+    "id": "bfOldFilm",
+    "label": "旧胶片回忆",
+    "kind": "oldFilm",
+    "count": 30,
+    "scene": "往事、片段回放、怀旧"
+  },
+  {
+    "id": "bfStardust",
+    "label": "梦幻星尘",
+    "kind": "stardust",
+    "count": 96,
+    "scene": "魔法、许愿、梦境、神秘登场"
+  },
+  {
+    "id": "bfHearts",
+    "label": "怦然心动",
+    "kind": "hearts",
+    "count": 45,
+    "scene": "害羞、心动、告白"
+  },
+  {
+    "id": "bfFocusLines",
+    "label": "漫画集中线",
+    "kind": "focusLines",
+    "count": 150,
+    "scene": "惊讶、吐槽、强调"
+  },
+  {
+    "id": "bfPressure",
+    "label": "紧张压迫",
+    "kind": "pressure",
+    "count": 84,
+    "scene": "不安、僵持、情绪低落"
+  },
+  {
+    "id": "bfPenlights",
+    "label": "演唱会荧光棒",
+    "kind": "penlights",
+    "count": 148,
+    "scene": "乐队演出、应援、谢幕"
+  },
+  {
+    "id": "bfGoldenStage",
+    "label": "黄金舞台·华丽",
+    "kind": "goldenStage",
+    "count": 190,
+    "spectacle": true,
+    "scene": "演唱会、谢幕、颁奖、华丽登场"
+  },
+  {
+    "id": "bfConfetti",
+    "label": "缤纷彩纸",
+    "kind": "confetti",
+    "count": 108,
+    "scene": "庆典、演出、生日、胜利"
+  },
+  {
+    "id": "bfFireworks",
+    "label": "绚彩烟花",
+    "kind": "fireworks",
+    "count": 5,
+    "scene": "节日、演出谢幕、庆祝、夜空"
+  },
+  {
+    "id": "bfSignal",
+    "label": "信号故障",
+    "kind": "signal",
+    "count": 30,
+    "scene": "视频通话、故障、悬疑"
+  },
+  {
+    "id": "bfThunderstorm",
+    "label": "雷暴降临·华丽",
+    "kind": "thunder",
+    "count": 230,
+    "spectacle": true,
+    "scene": "暴风雨、危机、反派登场、激烈冲突"
+  },
+  {
+    "id": "bfDandelion",
+    "label": "蒲公英轻舞",
+    "kind": "dandelion",
+    "count": 38,
+    "scene": "草地、春风、分别、安静独白"
+  },
+  {
+    "id": "bfBubbles",
+    "label": "水色气泡",
+    "kind": "bubbles",
+    "count": 40,
+    "scene": "水下、海边、清凉、轻快幻想"
+  },
+  {
+    "id": "bfBlueButterflies",
+    "label": "蓝蝶飞舞",
+    "kind": "butterflies",
+    "count": 26,
+    "scene": "花园、梦境、魔法、相遇"
+  },
+  {
+    "id": "bfEmbers",
+    "label": "余烬升腾",
+    "kind": "embers",
+    "count": 96,
+    "scene": "篝火、战斗、废墟、紧张气氛"
+  },
+  {
+    "id": "bfShootingStars",
+    "label": "流星划夜",
+    "kind": "meteors",
+    "count": 12,
+    "scene": "星空、许愿、夜晚、宇宙"
+  },
+  {
+    "id": "bfPrismBokeh",
+    "label": "炫彩光海·华丽",
+    "kind": "prism",
+    "count": 86,
+    "spectacle": true,
+    "scene": "梦幻、舞会、浪漫、回忆蒙太奇"
+  },
+  {
+    "id": "bfMeteorStorm",
+    "label": "流星暴雨·华丽",
+    "kind": "meteorStorm",
+    "count": 40,
+    "spectacle": true,
+    "scene": "流星雨、宇宙、愿望爆发、魔法齐射"
+  },
+  {
+    "id": "bfButterflyDream",
+    "label": "蝶群幻境·华丽",
+    "kind": "butterflyDream",
+    "count": 110,
+    "spectacle": true,
+    "scene": "精灵降临、仙境、梦境、魔法花园"
+  },
+  {
+    "id": "bfPetalVortex",
+    "label": "玫瑰风暴·华丽",
+    "kind": "petalStorm",
+    "count": 230,
+    "spectacle": true,
+    "scene": "浪漫高潮、变身、花瓣结界、舞台"
+  },
+  {
+    "id": "bfAuroraCurtain",
+    "label": "极光天幕·华丽",
+    "kind": "aurora",
+    "count": 100,
+    "spectacle": true,
+    "scene": "极地夜空、神秘森林、奇迹、幻想"
+  },
+  {
+    "id": "bfGalaxyVortex",
+    "label": "星河旋涡·华丽",
+    "kind": "galaxy",
+    "count": 320,
+    "spectacle": true,
+    "scene": "星海、神明登场、梦境、时空扭曲"
+  },
+  {
+    "id": "bfArcaneCircle",
+    "label": "魔法阵展开·华丽",
+    "kind": "magic",
+    "count": 160,
+    "spectacle": true,
+    "scene": "召唤、结界、觉醒、魔法发动"
+  },
+  {
+    "id": "bfWarpTunnel",
+    "label": "时空跃迁·华丽",
+    "kind": "warp",
+    "count": 190,
+    "spectacle": true,
+    "scene": "科幻、穿越、传送、空间加速"
+  }
 ]

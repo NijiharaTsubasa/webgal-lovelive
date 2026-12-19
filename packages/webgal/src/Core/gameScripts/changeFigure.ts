@@ -22,6 +22,7 @@ import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
 import { parseTransformFrame } from './parseTransformFrame';
 import { rememberFigureEffectPreview } from '@/Core/util/syncWithEditor/figureEffectPreview';
 import { updateCameraTarget } from '@/Core/controller/stage/pixi/cameraStage';
+import { releaseGroupedSpeaker } from './vocal/speakers';
 /**
  * 更改立绘
  * @param sentence 语句
@@ -54,8 +55,8 @@ export function changeFigure(sentence: ISentence): IPerform {
     : state[figureStateKeyByPosition[pos]];
   const exists = Boolean(previousSource);
   const stageMotion = WebGAL.gameplay.pixiStage?.stageMotion;
-  if (exists && (!content || (isFreeFigure && previousSource !== content))) {
-    stageMotion?.rememberExitColors(id);
+  if (exists && previousSource !== content) {
+    stageMotion?.rememberExitMotion(id);
   }
   if (scene && (pose !== null || !content)) {
     stageMotion?.applyPose(scene, id, sentence.startLine, pose, Boolean(content), exists, getNumberArgByKey(sentence, 'poseAt'));
@@ -74,6 +75,7 @@ export function changeFigure(sentence: ISentence): IPerform {
   let motion = getStringArgByKey(sentence, 'motion') ?? '';
   const skin = getStringArgByKey(sentence, 'skin') ?? '';
   let expression = getStringArgByKey(sentence, 'expression') ?? '';
+  if (expression || content !== previousSource) releaseGroupedSpeaker(id);
   const boundsFromArgs = getStringArgByKey(sentence, 'bounds') ?? '';
   let bounds = getOverrideBoundsArr(boundsFromArgs);
 

@@ -198,6 +198,7 @@ const pixiRain = (
         },
         tickerKey,
       );
+      if (options?.preview) pixiStage.requestLightingRender();
     };
 
     if (baseTexture.valid) {

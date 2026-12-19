@@ -56,7 +56,7 @@ export class Live2DPose {
     const params = Array.from({ length: rig.parameterCount }, (_, i) => {
       const id = String(rig.ids[i]);
       this.byId.set(id, i);
-      return { id, name: names.get(id) || id, min: rig.min(i), max: rig.max(i), value: rig.get(i) };
+      return { id, name: names.get(id) || id, min: rig.min(i), max: rig.max(i), i, value: rig.get(i) };
     });
     const parts = Array.from(this.groups.keys(), id => ({ id, name: labels.get(id) || id }));
     this.data = { params, parts };

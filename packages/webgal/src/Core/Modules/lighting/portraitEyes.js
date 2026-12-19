@@ -4,7 +4,7 @@ function bfxColorMeshes(inner,sprite){
   const stageRig=bundled&&/\/live2d_[^/]+\.model3\.json/.test(inner.settings.url);
   // These stock outfits and flattened portraits share their parent part or use unnamed layers.
   const m=inner.coreModel,old=m.getModelContext?.(),raw=old?null:m.getModel();
-  const labels=inner.bfxLabels||new Map();
+  const labels=new Map((inner.settings.bfxParts||[]).map(p=>[p.Id,p.Name]));
   const meshes=[],eyeCandidates=[],images=[],unknown=[];
   // A few atlas samples split sleeves from bare arms where a rig groups both together.
   function swatch(q){

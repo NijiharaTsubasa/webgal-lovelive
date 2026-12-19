@@ -62,8 +62,9 @@ function mapValue(value: number, { source, target }: ParameterPair, blend: Blend
   const sourceSpan = positive ? source.max - source.def : source.def - source.min;
   const targetSpan = positive ? target.max - target.def : target.def - target.min;
   const offset = sourceSpan > 1e-8 ? (absolute - source.def) * targetSpan / sourceSpan : 0;
-  if (blend === 'Add') return offset;
-  return Math.max(target.min, Math.min(target.max, target.def + offset));
+  const result = target.def + offset;
+  if (blend === 'Add') return result - target.def;
+  return Math.max(target.min, Math.min(target.max, result));
 }
 
 function curveLayout(segments: number[]) {
@@ -125,6 +126,9 @@ function retargetMotion(motion: TaggedMotion, target: ParameterRange[]) {
       pointCount += 2;
     }
   }
+  if (curves.some(curve => curve.Segments.length < 2 || !curve.Segments.every(Number.isFinite))) {
+    throw new Error('Invalid motion curve');
+  }
   return {
     ...original,
     Curves: curves,
@@ -149,7 +153,7 @@ function retargetExpression(expression: TaggedExpression, target: ParameterRange
   for (const parameter of expression.Parameters ?? []) {
     const blend = typeof parameter.Blend === 'number' ? blendModes[parameter.Blend] : parameter.Blend || 'Add';
     if (!blendModes.includes(blend) || !Number.isFinite(parameter.Value)) {
-      throw new Error('无效的表情参数：' + parameter.Id);
+      throw new Error('Invalid expression parameter: ' + parameter.Id);
     }
     const pair = pairs.get(parameter.Id);
     if (!pair || mapped.has(pair.target.id)) continue;

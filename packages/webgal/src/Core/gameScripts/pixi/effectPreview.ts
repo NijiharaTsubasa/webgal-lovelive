@@ -159,6 +159,7 @@ function beginPixiEffectPreview(id: string): PixiEffectPreview | undefined {
         placePixiEffect(container, next);
       }
       Object.assign(options, next, { alpha });
+      stage.requestLightingRender();
     },
     close() {
       if (closed) return;
@@ -167,6 +168,7 @@ function beginPixiEffectPreview(id: string): PixiEffectPreview | undefined {
       for (const layer of hidden) {
         if (layer && !layer.container.destroyed) layer.container.renderable = true;
       }
+      stage.requestLightingRender();
       if (currentPreview === preview) currentPreview = undefined;
     },
   };

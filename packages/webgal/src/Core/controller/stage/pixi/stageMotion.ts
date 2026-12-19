@@ -81,7 +81,8 @@ export function sampleWalk(walk: FigureWalk, now: number) {
   };
 }
 const colorKeys = ['hairColor', 'irisColor'] as const;
-type FigureColors = { bfxPose?: FigurePose | null } & Partial<Record<(typeof colorKeys)[number], Live2dColor>>;
+type FigureColors = Partial<Record<(typeof colorKeys)[number], Live2dColor>>;
+type FigureMotion = FigureColors & { bfxPose?: FigurePose | null; bfxWalk?: FigureWalk | null };
 type ColorArgs = Partial<Record<(typeof colorKeys)[number], string | null>>;
 type FigurePreviewValues = ColorArgs & { bfxPose?: { to: PoseTarget }; bfxWalk?: WalkArgs | 'inherit' | null; colorDuration?: number };
 
@@ -110,7 +111,7 @@ function moveMatrix(matrix: Matrix, pivot: { x: number; y: number }, step: WalkS
 export class StageMotion {
   private readonly poseBaselines = new WeakMap<IScene, Map<number, { key: string; pose?: FigurePose | null }>>();
   private poseDraft?: { owner: unknown; key: string; value: FigurePose };
-  private readonly exitColors = new WeakMap<Container, FigureColors>();
+  private readonly exitMotion = new WeakMap<Container, FigureMotion>();
   private readonly layer = new Container();
   public readonly wind: StageWind;
   private readonly colorBaselines = new WeakMap<IScene, Map<number, { key: string; colors: FigureColors }>>();
@@ -247,6 +248,9 @@ export class StageMotion {
       const from = entry?.key === key ? entry.pose : stageStateManager.getCalculationStageState().figureMetaData[key]?.bfxPose;
       this.poseDraft = { owner, key, value: startPose(values.bfxPose.to, from, motionTime()) };
       this.stage.requestLightingRender();
+    } else if (this.poseDraft) {
+      this.poseDraft = undefined;
+      this.stage.requestLightingRender();
     }
     if (colorKeys.some((channel) => channel in values)) {
       const scene = WebGAL.sceneManager.sceneData.currentScene;
@@ -331,10 +335,10 @@ export class StageMotion {
     this.stage.requestLightingRender();
   }
 
-  public rememberExitColors(id: string) {
+  public rememberExitMotion(id: string) {
     const meta = stageStateManager.getCalculationStageState().figureMetaData[id];
     const current = this.stage.getStageObjByKey(id);
-    if (current?.pixiContainer && meta) this.exitColors.set(current.pixiContainer, { ...meta });
+    if (current?.pixiContainer && meta) this.exitMotion.set(current.pixiContainer, { ...meta });
   }
 
   public applyColors(
@@ -386,8 +390,11 @@ export class StageMotion {
     const now = motionTime();
     return Boolean(camera && (camera.to.strength > 0 || now < camera.start + camera.to.fade)
       || this.wind.hasAnimation(now)
-      || this.stage.figureObjects.some((object) => !object.isExiting
-        && (this.walk(object.key) || hasLive2dPaletteAnimation(this.colors(object.key), now))));
+      || this.stage.figureObjects.some(object => {
+        if (!object.isExiting) return this.walk(object.key) || hasLive2dPaletteAnimation(this.colors(object.key), now);
+        const exit = object.pixiContainer && this.exitMotion.get(object.pixiContainer);
+        return exit && ((object.sourceType !== 'gltf' && exit.bfxWalk) || hasLive2dPaletteAnimation(exit, now));
+      }));
   }
 
   public refresh() {
@@ -413,8 +420,8 @@ export class StageMotion {
       const container = object.pixiContainer;
       if (!container || container.destroyed) continue;
       const sprite = container.children[0];
+      const exit = object.isExiting && this.exitMotion.get(container);
       if (sprite) {
-        const exit = object.isExiting && this.exitColors.get(container);
         refreshLive2dPalette(sprite, exit || this.colors(object.key), now);
         if (object.sourceType === 'live2d') {
           const pose = exit ? exit.bfxPose : this.pose(object.key);
@@ -427,7 +434,7 @@ export class StageMotion {
           }
         }
       }
-      const step = !object.isExiting && this.walk(object.key);
+      const step = object.isExiting ? exit && object.sourceType !== 'gltf' && exit.bfxWalk : this.walk(object.key);
       const animated = this.walkTransforms.get(container);
       const transform = container.transform;
       if (step) {

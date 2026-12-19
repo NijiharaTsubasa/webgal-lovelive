@@ -4,6 +4,7 @@
  * adapter supplies Pixi, stage lifecycle and the LoveLive glTF texture revisions.
  */
 import { portraitEyes } from './portraitEyes.js';
+import { install as installRenderOptimizer } from './renderOptimizer.js';
 
 export function createHermesLighting(engine, PIXI, offlineHost) {
   const KEY = '__HERMES_LIGHTING';
@@ -827,6 +828,7 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
   let unsubscribe=null,nativeValue,destroyed=false,contextLost=false;
   let presentationActive=true,poolTrimTimer=null,diagnosticView='off';
   let previewPerformanceMode=false,previewPerformanceProfile='auto',previewPerformance=null,previewPerformanceStamp='';
+  let previewPerformanceTimer=null,losslessApp=null,losslessOptimizer=null;
   function previewProfileCap(){return previewPerformanceProfile==='15'?15:previewPerformanceProfile==='30'?30:60;}
   function previewProfileTarget(){return Math.min(previewProfileCap(),previewPerformance?.cadence?.budget??60);}
   function isEditorPreviewContext() {
@@ -848,7 +850,7 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
   // ticker. Lower adaptive budgets remain an explicit editor option. Virtual
   // clocks and video exports keep their own frame rate and simulation clock.
   function realtimePreviewPacingAllowed(){return !offlineHost && !destroyed && !contextLost && presentationActive && !document.hidden && !window.__pwClock && !window.__BFT_PREVIEW && !window.__WEBVIDEO_OFFLINE_EXPORT__;}
-  function pacingWanted(){return previewPerformanceMode && realtimePreviewPacingAllowed();}
+  function pacingWanted(){return realtimePreviewPacingAllowed();}
   const sharedClampKey='__hermesPreviewDeltaClamp';
   function applySharedPreviewClamp(ticker,group){
     if(group.appliedMaxFPS!==undefined && ticker.maxFPS!==group.appliedMaxFPS)group.originalMaxFPS=ticker.maxFPS;
@@ -965,7 +967,7 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
   }
   // Only the local preview opts in. Reuse PIXI's programs without creating a light or changing stage state.
   const warmLights=!offlineHost&&(isEditorPreviewContext()||window.parent===window&&location.pathname.startsWith('/games/'))&&!window.__WEBVIDEO_OFFLINE_EXPORT__&&!window.__pwClock&&!window.__BFT_PREVIEW&&localStorage.getItem('bfxLightWarmup')==='true';
-  let warmScene,warmTab,warmContext,warmTimer;
+  let warmScene,warmTab,warmContext;
   const warming=new Set();
   async function warmLightProgram(renderer,shader){
     const gl=renderer.gl,ext=gl.getExtension('KHR_parallel_shader_compile');
@@ -1020,7 +1022,16 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
   }
   function syncPreviewPerformance() {
     const stage=engine.gameplay.pixiStage,app=stage?.currentApp;
-    if(warmLights && !destroyed && presentationActive && app && !app.renderer.destroyed && !contextLost)warmSceneLights(app.renderer);
+    const realtime=!offlineHost && !destroyed && !window.__pwClock && !window.__BFT_PREVIEW && !window.__WEBVIDEO_OFFLINE_EXPORT__;
+    const renderOptimizerAllowed=realtime && app && !app.renderer.destroyed && !contextLost && presentationActive;
+    if(losslessApp!==app || !renderOptimizerAllowed){losslessOptimizer?.dispose();losslessOptimizer=null;losslessApp=null;}
+    if(renderOptimizerAllowed && losslessApp!==app){
+      losslessOptimizer=installRenderOptimizer({P:PIXI,stage,app,ownsFigureFilter:(filter,target)=>
+        resources?.figureTargets.get(target)===filter &&
+        !stage.figureObjects.some(figure=>figure.sourceType==='gltf' && figure.pixiContainer===target)});
+      losslessApp=app;
+    }
+    if(warmLights && renderOptimizerAllowed)warmSceneLights(app.renderer);
     if(!app || app.renderer.destroyed || app.ticker.maxFPS===undefined || !pacingWanted(app))releasePreviewPerformance();
     else {
       if(previewPerformance?.app!==app)releasePreviewPerformance();
@@ -1030,7 +1041,7 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
           if(previewPerformance!==state)return state.originalRender.call(this,container,...args);
           // Exports and virtual clocks take effect before the next draw, even
           // when they were enabled between watcher ticks.
-          if(!pacingWanted(app)){releasePreviewPerformance();return state.originalRender.call(this,container,...args);}
+          if(!pacingWanted(app)){syncPreviewPerformance();return state.originalRender.call(this,container,...args);}
           updatePreviewLimit(state);const start=performance.now();
           if(container===app.stage){samplePreviewCadence(state,start);updatePreviewLimit(state);}
           try{return state.originalRender.call(this,container,...args);}finally{
@@ -1046,6 +1057,11 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
     }
     const stamp=[previewPerformanceMode,previewPerformanceProfile,previewPerformanceEffective(),previewProfileTarget(),previewPerformance?.appliedMaxFPS??''].join(':');
     if(stamp!==previewPerformanceStamp){previewPerformanceStamp=stamp;emitStatus();}
+    if(!realtime && previewPerformanceTimer!==null){clearTimeout(previewPerformanceTimer);previewPerformanceTimer=null;}
+    if(realtime && previewPerformanceTimer===null)previewPerformanceTimer=setTimeout(()=>{
+      previewPerformanceTimer=null;
+      syncPreviewPerformance();
+    },250);
   }
   function setPreviewPerformanceMode(value) {
     const next=value===true && isEditorPreviewContext();if(next!==previewPerformanceMode && previewPerformance){previewPerformance.cadence=null;previewPerformance.budget=60;previewPerformance.frameCost=previewPerformance.averageCost=previewPerformance.frameSamples=0;}previewPerformanceMode=next;syncPreviewPerformance();return status();
@@ -2259,7 +2275,7 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
     } catch(_){}
     for(const [container,saved] of r.figureFrames)restoreFigureFrame(container,saved);r.figureFrames.clear();
     for(const [filter,saved] of r.nativeAA)restoreNativeAA(filter,saved);r.nativeAA.clear();
-    trimFilterPool(r.app);
+    losslessOptimizer?.prune();trimFilterPool(r.app);
     if(!r.stage.mainStageContainer.destroyed)r.stage.requestLightingRender();
     capturedFigures=0;live2dFigures=0;syncPreviewPerformance();
   }
@@ -2292,10 +2308,6 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
   function connect() {
     unsubscribe=manager.subscribe(syncNative);
     syncNative(manager.getViewStageState());syncPreviewPerformance();emitStatus();
-    if(warmLights)warmTimer=setInterval(()=>{
-      const app=engine.gameplay.pixiStage?.currentApp;
-      if(!destroyed && presentationActive && app && !app.renderer.destroyed && !contextLost)warmSceneLights(app.renderer);
-    },250);
   }
   async function apply(config,options) {
     options=options||{};const c=sanitize(config);focusId=c.id;
@@ -2311,8 +2323,9 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
   function clearPreview(){setDiagnosticView('off');previewConfigs.clear();setEffectiveEffects(220);emitStatus();}
   function resetForReplay(){releaseRenderer();nativeState={version:3,effects:[]};nativeConfigs.clear();previewConfigs.clear();rigs.clear();aggregatePoses=[];nativeValue=undefined;focusId='';currentConfig=copy(OFF);lastError='';lastCaptureTime=0;}
   function dispose(){
-    clearInterval(warmTimer);
     destroyed=true;previewPerformanceMode=false;unsubscribe?.();releaseRenderer();releasePreviewPerformance();
+    if(previewPerformanceTimer!==null){clearTimeout(previewPerformanceTimer);previewPerformanceTimer=null;}
+    losslessOptimizer?.dispose();losslessOptimizer=null;losslessApp=null;
     clearTimeout(poolTrimTimer);
     window.removeEventListener('pagehide',handlePageHide);
     window.removeEventListener('message',handleMessage);

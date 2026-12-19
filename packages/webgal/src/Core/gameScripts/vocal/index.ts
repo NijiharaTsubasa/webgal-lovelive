@@ -72,7 +72,7 @@ export const playVocal = (sentence: ISentence) => {
           return;
         }
         VocalControl.currentTime = 0;
-        const group = beginSpeech(key || `fig-${pos}`, currentStageState, pos);
+        const group = beginSpeech(key || `fig-${pos}`, currentStageState, pos, true);
         speech = group;
         if (group.hasAnimation) {
           resetMaxAudioLevel();

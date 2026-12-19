@@ -203,6 +203,7 @@ const pixiSnow = (
         },
         tickerKey,
       );
+      if (options?.preview) pixiStage.requestLightingRender();
     };
 
     if (baseTexture.valid) {
