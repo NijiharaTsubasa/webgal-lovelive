@@ -198,7 +198,6 @@ const pixiRain = (
         },
         tickerKey,
       );
-      if (options?.preview) pixiStage.requestLightingRender();
     };
 
     if (baseTexture.valid) {
@@ -219,10 +218,6 @@ const pixiRain = (
   return {
     container,
     tickerKey,
-    dispose: () => {
-      for (const texture of raindropTextures) texture.destroy(false);
-      raindropTextures.length = 0;
-    },
   };
 };
 

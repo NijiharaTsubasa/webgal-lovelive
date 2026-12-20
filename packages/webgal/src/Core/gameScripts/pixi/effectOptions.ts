@@ -18,7 +18,7 @@ export interface PixiEffectOptions {
   exit: number;
   fade: number;
   leaving?: boolean;
-  level: number;
+  level?: number;
   preview?: boolean;
   time?: () => number;
   alpha: (ms: number, usual: number) => number;
@@ -46,11 +46,10 @@ export function readPixiEffectOptions(args: ISentence['args']): PixiEffectOption
     enter: readNumber('fxIn') === null ? null : value('In', 0, 0, 60000),
     exit: value('Out', 0, 0, 60000),
     fade: 1,
-    level: 1,
     alpha(ms, usual) {
       const duration = this.enter ?? usual;
       if (!this.leaving) this.level = duration ? Math.min(1, ms / duration) : 1;
-      return this.opacity * this.fade * this.level;
+      return this.opacity * this.fade * this.level!;
     },
   };
 }

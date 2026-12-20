@@ -12,6 +12,7 @@ export interface PaletteMesh {
   slot: number;
   uv: Float32Array;
   right?: boolean;
+  pupil?: boolean;
 }
 
 type LegacyCore = Cubism2InternalModel['coreModel'];
@@ -64,7 +65,11 @@ interface Candidate extends Omit<PaletteMesh, 'kind'> {
 }
 
 // 北风 1.2 automatic drawable recognition, restricted to hair, brows and irises.
-export function paletteMeshes(inner: CubismModel, sprite: Live2DModel): PaletteMesh[] {
+export function paletteMeshes(inner: CubismModel, sprite: Live2DModel,
+  inspect?: Array<{ i: number; slot: number; uv: Float32Array; type: 'hair' | 'brow' | 'skip' }>): PaletteMesh[] {
+  const model = inner as CubismModel & { bfxColorMeshes?: PaletteMesh[] };
+  if (!inspect && model.bfxColorMeshes) return model.bfxColorMeshes;
+  const all = inspect && new Array<Candidate>();
   const bundled =
     /\/figure\/(?:(?:新|%E6%96%B0)\/\d\d_[^/]+\/[^/]+\/(?:adv_)?live2d_[^/]+\.model3\.json|(?:旧|%E6%97%A7)\/(?:anon|mana|mutsumi|nyamu|rana|sakiko|soyo|taki|tomori|uika|umiri)\/[^/]+\/model\.json)(?:[?#]|$)/i.test(
       inner.settings.url,
@@ -201,6 +206,7 @@ export function paletteMeshes(inner: CubismModel, sprite: Live2DModel): PaletteM
       slot: draw ? draw.getTextureNo() : core!.getDrawableTextureIndices(i),
       uv: draw ? draw._$ZL() : core!.getDrawableVertexUvs(i),
     };
+    all?.push(mesh);
     const parentId = old ? part : raw!.parts.ids[parent],
       label = old ? part : labels.get(parentId) || (bundled ? parentId : '');
     if (!old) {
@@ -331,6 +337,8 @@ export function paletteMeshes(inner: CubismModel, sprite: Live2DModel): PaletteM
       };
       const active = bundled && !old ? side.filter((q) => raw!.drawables.opacities[q.i] > 0.5) : side;
       const pupil = (active.length ? active : side).reduce((a, b) => (area(a) > area(b) ? a : b));
+      pupil.pupil = !sprite.parent?.children.some(s => s !== sprite && 'internalModel' in s && s.internalModel)
+        || side.some(q => !!swatch(q)[2]);
       if (stageRig || (bundled && /_still\.model3\.json/.test(inner.settings.url))) {
         const b = inner.getDrawableBounds(pupil.i),
           order = raw!.drawables.renderOrders[pupil.i];
@@ -365,7 +373,16 @@ export function paletteMeshes(inner: CubismModel, sprite: Live2DModel): PaletteM
         }
     }
   }
-  return meshes.flatMap(({ type, i, slot, uv, right }) =>
-    type === 'hair' || type === 'brow' || type === 'iris' ? [{ i, slot, uv, right, kind: type }] : [],
+  if (inspect && all) {
+    const byId = new Map(meshes.map(q => [q.i, q.type]));
+    for (const { i, slot, uv } of all) {
+      const type = byId.get(i);
+      inspect.push({ i, slot, uv, type: type === 'hair' || type === 'brow' ? type : 'skip' });
+    }
+  }
+  const selected = meshes.flatMap<PaletteMesh>(({ type, i, slot, uv, right, pupil }) =>
+    type === 'hair' || type === 'brow' || type === 'iris' ? [{ i, slot, uv, right, pupil, kind: type }] : [],
   );
+  if (!inspect) model.bfxColorMeshes = selected;
+  return selected;
 }

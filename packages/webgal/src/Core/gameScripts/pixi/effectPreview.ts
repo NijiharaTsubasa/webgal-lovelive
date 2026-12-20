@@ -1,5 +1,4 @@
 import type { Container, Sprite } from 'pixi.js';
-import type PixiController from '@/Core/controller/stage/pixi/PixiController';
 import { WebGAL } from '@/Core/WebGAL';
 import { call, hasPerform, type ILayerResult, type IResult } from '@/Core/util/pixiPerformManager/pixiPerformManager';
 import { placePixiEffect, readPixiEffectOptions, type PixiEffectOptions } from './effectOptions';
@@ -20,15 +19,6 @@ declare global {
   interface Window {
     bfPreviewPixi?: (id: string) => PixiEffectPreview | undefined;
   }
-}
-
-export function destroyPixiEffectLayer(stage: PixiController | null, layer: ILayerResult | undefined) {
-  if (!layer) return;
-  stage?.removeAnimation(layer.tickerKey);
-  if (!layer.container.destroyed) {
-    layer.container.destroy({ children: true, texture: false, baseTexture: false });
-  }
-  layer.dispose?.();
 }
 
 function getSprites(container: PreviewContainer): PreviewSprite[] {
@@ -60,14 +50,16 @@ function beginPixiEffectPreview(id: string): PixiEffectPreview | undefined {
     return elapsed < -fade + 200 ? options.opacity * Math.max(0, 1 + elapsed / fade) : options.opacity;
   };
   const drop = () => {
-    for (const layer of layers) destroyPixiEffectLayer(stage, layer);
-    layers = [];
+    for (const layer of layers) {
+      if (!layer) continue;
+      stage.removeAnimation(layer.tickerKey);
+      if (!layer.container.destroyed) layer.container.destroy({ children: true, texture: false, baseTexture: false });
+    }
   };
 
   const preview = {
     update(values: PreviewValues) {
-      const next = readPixiEffectOptions(Object.entries(values).map(([key, value]) => ({ key, value })));
-      if (!next) return;
+      const next = readPixiEffectOptions(Object.entries(values).map(([key, value]) => ({ key, value })))!;
       const rebuild = !options || options.density !== next.density || options.front !== next.front;
       if (options) {
         clock = time();
@@ -90,7 +82,7 @@ function beginPixiEffectPreview(id: string): PixiEffectPreview | undefined {
           const container = layer?.container as PreviewContainer | undefined;
           const prior = previous[index]?.container ?? active[index]?.container;
           if (!container || !prior || prior.destroyed) return;
-          if (container.parent && prior.parent === container.parent) {
+          if (prior.parent === container.parent) {
             container.parent.setChildIndex(container, container.parent.getChildIndex(prior));
           }
           if (!container.bfResize) return;
@@ -103,20 +95,20 @@ function beginPixiEffectPreview(id: string): PixiEffectPreview | undefined {
         drop();
         layers = replacement;
         for (const layer of hidden) {
-          if (layer && !layer.container.destroyed) layer.container.renderable = false;
+          layer!.container.renderable = false;
         }
       }
 
-      if (!options) return;
+      const fx = options!;
       for (const layer of layers) {
         if (!layer) continue;
         const container: PreviewContainer = layer.container;
         if (!rebuild) {
-          container.position.x -= options.x;
-          container.position.y -= options.y;
+          container.position.x -= fx.x;
+          container.position.y -= fx.y;
           container.skew.set(0, 0);
-          if (next.angle !== options.angle || next.size !== options.size) {
-            container.angle += next.angle - options.angle;
+          if (next.angle !== fx.angle || next.size !== fx.size) {
+            container.angle += next.angle - fx.angle;
             const { x, y } = container.position;
             const cos = Math.abs(Math.cos(container.rotation));
             const sin = Math.abs(Math.sin(container.rotation));
@@ -131,29 +123,26 @@ function beginPixiEffectPreview(id: string): PixiEffectPreview | undefined {
                   sprite.y *= scaleY;
                 }
               }
-              container.bfResize(width * 2, height * 2, next.size / options.size);
+              container.bfResize(width * 2, height * 2, next.size / fx.size);
             }
             container.pivot.set(width, height);
           }
         }
-        if (next.tint !== options.tint) {
+        if (next.tint !== fx.tint) {
           for (const sprite of getSprites(container)) {
-            if (!('tint' in sprite)) continue;
             sprite.bfBaseTint ??= container.bfResize ? 0xffffff : sprite.tint;
             sprite.tint = next.tint ?? sprite.bfBaseTint;
           }
         }
         placePixiEffect(container, next);
       }
-      Object.assign(options, next, { alpha });
-      stage.requestLightingRender();
+      Object.assign(fx, next, { alpha });
     },
     close() {
       drop();
       for (const layer of hidden) {
         if (layer && !layer.container.destroyed) layer.container.renderable = true;
       }
-      stage.requestLightingRender();
     },
   };
   return preview;

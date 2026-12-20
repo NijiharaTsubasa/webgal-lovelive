@@ -2,6 +2,7 @@ import './Core/util/registerOfflineExport';
 import { StrictMode } from 'react';
 import ReactDOM from 'react-dom';
 import App from './App';
+import './Core/gameScripts/pixi/performs/beifeng';
 import './index.scss';
 import './assets/style/animation.scss';
 import 'modern-css-reset/dist/reset.min.css';

@@ -832,7 +832,7 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
   function previewProfileCap(){return previewPerformanceProfile==='15'?15:previewPerformanceProfile==='30'?30:60;}
   function previewProfileTarget(){return Math.min(previewProfileCap(),previewPerformance?.cadence?.budget??60);}
   function isEditorPreviewContext() {
-    if(offlineHost || window.__WEBVIDEO_OFFLINE_EXPORT__ || window.__pwClock || window.__BFT_PREVIEW)return false;
+    if(window.__WEBVIDEO_OFFLINE_EXPORT__ || window.__pwClock || window.__BFT_PREVIEW)return false;
     try {
       return !!(window.parent!==window && window.frameElement?.id==='gamePreviewIframe' &&
         window.parent.location.origin===location.origin && /^#\/game\//.test(window.parent.location.hash));
@@ -849,7 +849,7 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
   // Realtime playback needs at most 60 draws, including the shared Live2D
   // ticker. Lower adaptive budgets remain an explicit editor option. Virtual
   // clocks and video exports keep their own frame rate and simulation clock.
-  function realtimePreviewPacingAllowed(){return !offlineHost && !destroyed && !contextLost && presentationActive && !document.hidden && !window.__pwClock && !window.__BFT_PREVIEW && !window.__WEBVIDEO_OFFLINE_EXPORT__;}
+  function realtimePreviewPacingAllowed(){return !destroyed && !contextLost && presentationActive && !document.hidden && !window.__pwClock && !window.__BFT_PREVIEW && !window.__WEBVIDEO_OFFLINE_EXPORT__;}
   function pacingWanted(){return realtimePreviewPacingAllowed();}
   const sharedClampKey='__hermesPreviewDeltaClamp';
   function applySharedPreviewClamp(ticker,group){
@@ -966,7 +966,7 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
     return !!(state && canApplyPreviewPerformance() && state.app.renderer.render===state.measuredRender);
   }
   // Only the local preview opts in. Reuse PIXI's programs without creating a light or changing stage state.
-  const warmLights=!offlineHost&&(isEditorPreviewContext()||window.parent===window&&location.pathname.startsWith('/games/'))&&!window.__WEBVIDEO_OFFLINE_EXPORT__&&!window.__pwClock&&!window.__BFT_PREVIEW&&localStorage.getItem('bfxLightWarmup')==='true';
+  const warmLights=(isEditorPreviewContext()||window.parent===window&&location.pathname.startsWith('/games/'))&&!window.__WEBVIDEO_OFFLINE_EXPORT__&&!window.__pwClock&&!window.__BFT_PREVIEW&&localStorage.getItem('bfxLightWarmup')==='true';
   let warmScene,warmTab,warmContext;
   const warming=new Set();
   async function warmLightProgram(renderer,shader){
@@ -1022,16 +1022,15 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
   }
   function syncPreviewPerformance() {
     const stage=engine.gameplay.pixiStage,app=stage?.currentApp;
-    const realtime=!offlineHost && !destroyed && !window.__pwClock && !window.__BFT_PREVIEW && !window.__WEBVIDEO_OFFLINE_EXPORT__;
-    const renderOptimizerAllowed=realtime && app && !app.renderer.destroyed && !contextLost && presentationActive;
-    if(losslessApp!==app || !renderOptimizerAllowed){losslessOptimizer?.dispose();losslessOptimizer=null;losslessApp=null;}
-    if(renderOptimizerAllowed && losslessApp!==app){
+    if(previewPerformanceTimer!==null){clearTimeout(previewPerformanceTimer);previewPerformanceTimer=null;}
+    if(warmLights && !destroyed && presentationActive && app && !app.renderer.destroyed && !contextLost)warmSceneLights(app.renderer);
+    if(losslessApp!==app || destroyed || contextLost || !presentationActive || app?.renderer?.destroyed){losslessOptimizer?.dispose();losslessOptimizer=null;losslessApp=null;}
+    if(!losslessOptimizer && app && !app.renderer.destroyed && !destroyed && !contextLost && presentationActive){
       losslessOptimizer=installRenderOptimizer({P:PIXI,stage,app,ownsFigureFilter:filter=>{
         for(const group of resources?.figureFilters.values()||[])if(group.filter===filter)return true;return false;
       }});
       losslessApp=app;
     }
-    if(warmLights && renderOptimizerAllowed)warmSceneLights(app.renderer);
     if(!app || app.renderer.destroyed || app.ticker.maxFPS===undefined || !pacingWanted(app))releasePreviewPerformance();
     else {
       if(previewPerformance?.app!==app)releasePreviewPerformance();
@@ -1041,7 +1040,7 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
           if(previewPerformance!==state)return state.originalRender.call(this,container,...args);
           // Exports and virtual clocks take effect before the next draw, even
           // when they were enabled between watcher ticks.
-          if(!pacingWanted(app)){syncPreviewPerformance();return state.originalRender.call(this,container,...args);}
+          if(!pacingWanted(app)){releasePreviewPerformance();return state.originalRender.call(this,container,...args);}
           updatePreviewLimit(state);const start=performance.now();
           if(container===app.stage){samplePreviewCadence(state,start);updatePreviewLimit(state);}
           try{return state.originalRender.call(this,container,...args);}finally{
@@ -1057,11 +1056,7 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
     }
     const stamp=[previewPerformanceMode,previewPerformanceProfile,previewPerformanceEffective(),previewProfileTarget(),previewPerformance?.appliedMaxFPS??''].join(':');
     if(stamp!==previewPerformanceStamp){previewPerformanceStamp=stamp;emitStatus();}
-    if(!realtime && previewPerformanceTimer!==null){clearTimeout(previewPerformanceTimer);previewPerformanceTimer=null;}
-    if(realtime && previewPerformanceTimer===null)previewPerformanceTimer=setTimeout(()=>{
-      previewPerformanceTimer=null;
-      syncPreviewPerformance();
-    },250);
+    if(!destroyed && !window.__pwClock && !window.__BFT_PREVIEW && !window.__WEBVIDEO_OFFLINE_EXPORT__)previewPerformanceTimer=setTimeout(syncPreviewPerformance,250);
   }
   function setPreviewPerformanceMode(value) {
     const next=value===true && isEditorPreviewContext();if(next!==previewPerformanceMode && previewPerformance){previewPerformance.cadence=null;previewPerformance.budget=60;previewPerformance.frameCost=previewPerformance.averageCost=previewPerformance.frameSamples=0;}previewPerformanceMode=next;syncPreviewPerformance();return status();
@@ -1234,7 +1229,7 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
     if(options.historical && c.animation.mode==='once')rig.motionStart=now-c.animation.duration;
     if(!time || !isActive(from) && !isActive(to)){rig.current=sampleAnimation(c,now-rig.motionStart);rig.fade=null;}else rig.fade={from,to,start:now,duration:time};
     rebuildAggregate();if(c.enabled || isActive(from))ensureRenderer();
-    resources?.stage.requestLightingRender();return rig.token;
+    return rig.token;
   }
   function setEffectiveEffects(duration,options) {
     const effective=new Map(nativeConfigs);for(const [id,c] of previewConfigs)effective.set(id,c);
@@ -1256,11 +1251,11 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
     if(animation?.mode==='once')rig.motionStart=performance.now()-animation.duration;
     else rig.motionStart=Math.min(rig.motionStart,performance.now());
     rig.current=rig.target.enabled?sampleAnimation(rig.target,performance.now()-rig.motionStart):copy(rig.target);rebuildAggregate();
-    if(currentConfig.enabled)ensureRenderer();else if(![...rigs.values()].some(r=>r.fade))releaseRenderer();resources?.stage.requestLightingRender();emitStatus();return true;
+    if(currentConfig.enabled)ensureRenderer();else if(![...rigs.values()].some(r=>r.fade))releaseRenderer();emitStatus();return true;
   }
   function freeze(id,token) {
     const rig=rigs.get(effectId(id));if(!rig || token!==undefined && token!==null && token!==rig.token)return false;
-    advanceRig(rig,performance.now());rig.fade=null;rig.frozen=true;rebuildAggregate();resources?.stage.requestLightingRender();emitStatus();return true;
+    advanceRig(rig,performance.now());rig.fade=null;rig.frozen=true;rebuildAggregate();emitStatus();return true;
   }
   function filterUniforms() {
     return {uBeam0:new Float32Array(BATCH_LIGHTS*4),uBeam1:new Float32Array(BATCH_LIGHTS*4),uBeam2:new Float32Array(BATCH_LIGHTS*4),uBeam3:new Float32Array(BATCH_LIGHTS*4),uBeam4:new Float32Array(BATCH_LIGHTS*4),uGoboTransform:new Float32Array(BATCH_LIGHTS*4),uGoboAtlas:null,uStageSize:new Float32Array([1,1]),uWorldToStage:new Float32Array([1,0,0,0,1,0,0,0,1]),
@@ -1524,7 +1519,11 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
       resources.onLost=e=>{e.preventDefault();contextLost=true;syncPreviewPerformance();emitStatus();};
       resources.onRestored=()=>{contextLost=false;releaseRenderer();if([...rigs.values()].some(r=>r.fade || isActive(r.current)))ensureRenderer();emitStatus();};
       app.view.addEventListener('webglcontextlost',resources.onLost);app.view.addEventListener('webglcontextrestored',resources.onRestored);
-      stage.requestLightingRender();emitStatus();
+      if(!offlineHost){
+        app.ticker.add(tick,null,(P.UPDATE_PRIORITY?.LOW || -50)+1);
+        stage.updateTickerStatus();
+      }
+      emitStatus();
     } catch(e){lastError=e.message || String(e);releaseRenderer();console.warn('[Hermes Lighting]',e);emitStatus();}
   }
   function selectedFigures(targets) {
@@ -1958,7 +1957,7 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
     // Keep supersampling on fine lines. A multi-model costume needs its
     // own intermediate surface per part, already antialiased by Pixi.
     const stage=r.stage.mainStageContainer.worldTransform;
-    const moving=r.stage.stageMotion?.walkSample(container) || stage.b || stage.c || stage.tx || stage.ty;
+    const moving=container.transform?.bfxStep || stage.b || stage.c || stage.tx || stage.ty;
     // A moving camera and the untransformed mask use different grids.
     // Do not shade twice when no filter affects coverage.
     saved.maskOnly=mask && moving && !fullFrame && effects.every(e=>e.alpha===undefined || e.alpha===1);
@@ -2157,12 +2156,12 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
     const unoccluded=diagnosticView!=='occlusion' && currentConfig.lights.every(l=>!l.enabled || l.rays<=0.0001 || l.intensity<=0 || rayWeight(currentConfig,l)<=0 || l.rayMode==='legacy' && Math.abs(l.z)*(1-2*(l._backlight??(l.backlight || l.z<0?1:0)))>=0);
     const stamp=figures=>JSON.stringify([container.transform?._localID,container.alpha,...figures.map(o=>{
       const t=o.pixiContainer;
-      return [o.key,t.transform?._localID,t.alpha,t.visible,t.alphaFilter?.alpha,r.stage.stageMotion?.walkSample(t),...(t.children||[]).map(m=>[
+      return [o.key,t.transform?._localID,t.alpha,t.visible,t.alphaFilter?.alpha,...(t.children||[]).map(m=>[
         m.transform?._localID,m.alpha,m.visible,m.elapsedTime,
         o.sourceType==='gltf'?m.texture?.baseTexture?.dirtyId:undefined,
       ])];
     })]);
-    for(const g of ordered){const selected=selectedFigures(g.targets);g.poseStamp=stamp(selected);g.poseChanged=g.captureStamp!==g.poseStamp || g.capturedFigures?.length!==selected.length || g.capturedFigures?.some((o,i)=>o!==selected[i]);}
+    for(const g of ordered){const selected=selectedFigures(g.targets);g.poseStamp=stamp(selected);g.poseChanged=g.captureStamp!==g.poseStamp || g.capturedFigures?.some((o,i)=>o!==selected[i]);}
     for(const g of ordered){const transform=g.ground?groundContactTransform(groundContactFrame(selectedFigures(g.targets)[0],r.stage.mainStageContainer),g.groundContactFrame):null;g.contactNeedsCapture=transform?.valid===false || !!transform && Math.abs(transform.scale-1)>1e-4;}
     // A changed Y-row direction cannot be recovered from one cached extremum.
     // Changed poses must be captured before drawing; unchanged masks keep the budget.
@@ -2216,12 +2215,8 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
     }
     for(const batch of r.shadowBatches){batch.plane.renderable=!batch.group.emptyMask;if(batch.plane.renderable && batch.group.figures?.length)r.layer.visible=true;}
   }
-  function needsAnimation() {
-    if(!resources || contextLost || !presentationActive)return false;
-    const now=performance.now();
-    return [...rigs.values()].some(({fade,frozen,target,motionStart})=>
-      fade || !frozen && target.enabled && (['loop','pingpong'].includes(target.animation?.mode) ||
-        target.animation?.mode==='once' && now<motionStart+target.animation.duration));
+  function needsTicker(stage) {
+    return resources?.stage===stage && !contextLost && presentationActive;
   }
   function tick(force=false) {
     if(force===true && !resources && (currentConfig.enabled || [...rigs.values()].some(r=>r.fade || r.target.enabled && r.target.animation?.mode!=='off')))ensureRenderer();
@@ -2265,6 +2260,7 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
     if(pendingStart){clearTimeout(pendingStart);pendingStart=null;}
     const r=resources;resources=null;if(!r)return;if(r.paintBg && r.stage.backgroundContainer.render===r.paintBg)r.stage.backgroundContainer.render=r.drawBg;r.cachedBg?.destroy({texture:true,baseTexture:true});r.captureComposite?.destroy({children:true,texture:false,baseTexture:false});
     diagnosticView='off';
+    if(!offlineHost)r.app.ticker.remove(tick);
     try{removeFilter(r.stage.backgroundContainer,r.bg);for(const [container,filter] of r.figureTargets)removeFilter(container,filter);}catch(_){}
     try {
       if(r.diagnosticPlane){r.diagnosticPlane.parent?.removeChild(r.diagnosticPlane);r.diagnosticPlane.destroy({texture:false,baseTexture:false});r.diagnosticFilter.destroy();}
@@ -2280,7 +2276,7 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
     for(const [container,saved] of r.figureFrames)restoreFigureFrame(container,saved);r.figureFrames.clear();
     for(const [filter,saved] of r.nativeAA)restoreNativeAA(filter,saved);r.nativeAA.clear();
     losslessOptimizer?.prune();trimFilterPool(r.app);
-    if(!r.stage.mainStageContainer.destroyed)r.stage.requestLightingRender();
+    if(!r.stage.mainStageContainer.destroyed)r.stage.updateTickerStatus();
     capturedFigures=0;live2dFigures=0;syncPreviewPerformance();
   }
   function acceptNativeState(state,duration,options) {
@@ -2347,7 +2343,7 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
     },
   };
   const api={version:'2.12.1',goboThumbnails:()=>{if(!goboThumbnails.bamboo){const t=createGoboAtlas(PIXI);t?.destroy(true);}return {...goboThumbnails};},apply,preview,clearPreview,status,encode,decode,encodeState,decodeState,normalize:sanitize,numericLimits:()=>({...copy(AUTHOR_LIMITS),windowBars:[1,48],windowOpen:[.1,.95]}),groundProjection:(l,anchor)=>groundProjection(sanitize({lights:[l]}).lights[0],anchor,stageWidth||1920,stageHeight||1080),sampleAnimation:(c,time)=>copy(sampleAnimation(sanitize(c),time)),
-    normalizeState,observeNative,getTransitionToken,settle,freeze,ready,defaults:()=>({...copy(DEFAULT),id:''}),resetForReplay,refresh:tick,needsAnimation,setPresentationActive,setPreviewPerformanceMode,setPreviewPerformanceProfile,setDiagnosticView,checkpoint,dispose};
+    normalizeState,observeNative,getTransitionToken,settle,freeze,ready,defaults:()=>({...copy(DEFAULT),id:''}),resetForReplay,refresh:tick,needsTicker,setPresentationActive,setPreviewPerformanceMode,setPreviewPerformanceProfile,setDiagnosticView,checkpoint,dispose};
   function handlePageHide(event){if(!event.persisted)dispose();}
   function handleMessage(event){
     if(event.origin!==location.origin || !event.data || event.data.type!=='hermes-lighting-preview')return;

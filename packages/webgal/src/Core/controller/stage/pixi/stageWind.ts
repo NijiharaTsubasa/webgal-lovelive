@@ -1,70 +1,100 @@
-import type { Container, DisplayObject } from 'pixi.js';
+import type { Container } from 'pixi.js';
 import type { CharacterWind, CharacterWindSampler } from 'webgal-lovelive-gltf-renderer';
 import type { Live2DModel } from 'pixi-live2d-display-webgal';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
 import type PixiStage from './PixiController';
-import { bindLive2DWind, type Live2DWindBinding } from './stageWindLive2D';
+import { windReach } from './stageWindLive2D';
+import type { ISentence } from '@/Core/controller/scene/sceneInterface';
+import { createNonePerform } from '@/Core/Modules/perform/performInterface';
+import { logger } from '@/Core/util/logger';
+import { WebGAL } from '@/Core/WebGAL';
 
-export { installWindPhysicsLabels } from './stageWindLive2D';
-
-const windKey = '__BFX_setWind';
-export const windDefaults = {
+const handheldDefaults = {
+  enabled: true, strength: 24, period: 6, horizontal: 70, vertical: 55, roll: 12, cover: 1, fade: 650,
+};
+type Handheld = typeof handheldDefaults;
+const windDefaults = {
   enabled: true, strength: 38, direction: 1, gust: 40, period: 4,
   hair: 100, lift: 0, cloth: 75, accessory: 65, flat: 22, target: '', fade: 750,
 };
 type Wind = typeof windDefaults;
 export type WindSample = Wind & { phase: number; targetMix?: [string, number][] };
-interface WindState {
-  previous: Wind & { targetMix?: [string, number][] };
-  to: Wind;
+type Motion = Wind | Handheld;
+type State<T extends Motion = Motion> = {
+  previous: T & { targetMix?: [string, number][] };
+  to: T;
   start: number;
   phase: number;
   session?: number;
-}
-const numericKeys = ['strength', 'direction', 'gust', 'period', 'hair', 'lift', 'cloth', 'accessory', 'flat', 'fade'] as const;
+};
+type WindState = State<Wind>;
+const cached = new Map<string, { raw: unknown; state: State }>();
+let preview: { owner: unknown; kind: string; state: State } | undefined;
 
-function exportTime() {
+export function exportTime() {
   const value = (globalThis as typeof globalThis & { __exportCurrentSimulationMs?: number }).__exportCurrentSimulationMs;
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
-function motionTime() {
+export function motionTime() {
   return exportTime() ?? performance.now();
 }
 
-function windObject(input: unknown): Record<string, unknown> {
-  const value = typeof input === 'string' ? JSON.parse(input) : input;
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('需要 JSON 对象');
-  return value;
+export function motionState(kind: 'setWind', withPreview?: boolean): WindState | undefined;
+export function motionState(kind: 'setHandheld', withPreview?: boolean): State<Handheld> | undefined;
+export function motionState(kind: string, withPreview?: boolean): State | undefined;
+export function motionState(kind: string, withPreview = true) {
+  if (withPreview && preview?.kind === kind) return preview.state;
+  const raw = stageStateManager.getCalculationStageState().GameVar['__BFX_' + kind];
+  if (!raw) return;
+  let entry = cached.get(kind);
+  if (entry?.raw !== raw) {
+    const state = JSON.parse(raw as string) as State;
+    if (kind === 'setWind') {
+      (state as WindState).to.lift ??= 0;
+      (state as WindState).previous.lift ??= 0;
+    }
+    if (state.session !== performance.timeOrigin && exportTime() === undefined) {
+      state.start = performance.now() - state.to.fade;
+      state.previous = state.to;
+    }
+    cached.set(kind, entry = { raw, state });
+  }
+  return entry!.state;
 }
 
-export function readWind(input: unknown): Wind {
-  const value = windObject(input);
-  const out = { ...windDefaults, enabled: value.enabled !== false, target: String(value.target ?? '').trim() };
-  for (const key of numericKeys) {
-    if (key === 'direction') {
-      out.direction = Number(value.direction) < 0 ? -1 : 1;
-      continue;
+function readMotion(kind: string, input: unknown): Motion {
+  const defaults = kind === 'setHandheld' ? handheldDefaults : windDefaults;
+  const value = typeof input === 'string' ? JSON.parse(input) : input;
+  const out = { ...defaults };
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('需要 JSON 对象');
+  for (const [key, fallback] of Object.entries(defaults)) {
+    if (key === 'enabled') out.enabled = value[key] !== false;
+    else if (key === 'target') (out as Wind).target = String(value[key] ?? '').trim();
+    else if (key === 'direction') (out as Wind).direction = Number(value[key]) < 0 ? -1 : 1;
+    else {
+      const n = Number(value[key] ?? fallback);
+      const hi = key === 'period' ? 18 : key === 'fade' ? 5000 : key === 'cover' ? 6 : 100;
+      if (Number.isFinite(n)) (out as Record<string, unknown>)[key] = Math.max(key === 'period' ? .5 : 0, Math.min(hi * 10, n));
     }
-    const number = Number(value[key] ?? windDefaults[key]);
-    const max = key === 'period' ? 180 : key === 'fade' ? 50000 : 1000;
-    if (Number.isFinite(number)) out[key] = Math.max(key === 'period' ? .5 : 0, Math.min(max, number));
   }
   return out;
 }
 
-export function sampleWind(state: WindState, now: number): WindSample {
+export function sampleMotion<T extends Motion>(state: State<T>, now: number) {
   const dt = Math.max(0, now - state.start);
   const u = state.to.fade ? Math.min(1, dt / state.to.fade) : 1;
   const mix = u * u * (3 - 2 * u);
-  const out: WindSample = { ...state.to, phase: state.phase + dt / 1000 / state.to.period * 2 * Math.PI };
-  for (const key of numericKeys) {
-    out[key] = state.previous[key] + (out[key] - state.previous[key]) * mix;
+  const out = { ...state.to } as T & { phase: number; targetMix?: [string, number][] };
+  for (const key of Object.keys(out) as (keyof T)[]) {
+    const value = out[key];
+    if (typeof value === 'number') {
+      const start = state.previous[key] as number;
+      Object.assign(out, { [key]: start + (value - start) * mix });
+    }
   }
-
-  const previous = state.previous;
-  // Keep the outgoing targets in the fade, including an interrupted target handover.
-  if (u < 1 && (previous.target !== out.target || previous.targetMix)) {
+  const previous = state.previous as WindState['previous'];
+  if ('target' in out && u < 1 && (previous.target !== out.target || previous.targetMix)) {
     const strengths = new Map<string, number>();
     for (const [ids, strength] of previous.targetMix ?? [[previous.target, previous.strength]]) {
       if (strength) strengths.set(ids, strength * (1 - mix));
@@ -72,7 +102,60 @@ export function sampleWind(state: WindState, now: number): WindSample {
     strengths.set(out.target, (strengths.get(out.target) || 0) + state.to.strength * mix);
     out.targetMix = [...strengths];
   }
+  out.phase = state.phase + dt / 1000 / state.to.period * 2 * Math.PI;
   return out;
+}
+
+function transition(kind: string, to: Motion, now: number, prior?: State): State {
+  const base = prior && sampleMotion(prior, now);
+  const previous = base ?? { ...to, strength: 0, cover: 0 };
+  if (!to.enabled) {
+    const fade = to.fade;
+    if (prior) Object.assign(to, prior.to);
+    Object.assign(to, { enabled: false, strength: 0, fade });
+    if (kind === 'setHandheld') (to as Handheld).cover = 0;
+  }
+  return { previous, to, start: now, phase: base?.phase || 0 };
+}
+
+export function executeMotion(sentence: ISentence) {
+  const kind = sentence.commandRaw;
+  let value, to;
+  try {
+    value = JSON.parse(sentence.content);
+    to = readMotion(kind, value);
+  } catch {
+    logger.warn('演出参数需要一个 JSON 对象', kind);
+    return createNonePerform();
+  }
+  const offline = exportTime();
+  const now = offline !== undefined && Number.isFinite(value.__at) ? value.__at : motionTime();
+  const state = transition(kind, to, now, motionState(kind, false));
+  if (WebGAL.gameplay.isFastPreview && !WebGAL.gameplay.lightingFastTarget && offline === undefined) state.start -= to.fade;
+  stageStateManager.setStageVar({ key: '__BFX_' + kind, value: JSON.stringify({ ...state, session: performance.timeOrigin }) });
+  WebGAL.gameplay.pixiStage?.updateTickerStatus();
+  WebGAL.gameplay.pixiStage?.requestRender();
+  return createNonePerform({ blockingAuto: false });
+}
+
+export function previewMotion(owner: unknown, kind: string, input: unknown, replay = false) {
+  const now = motionTime();
+  const prior = motionState(kind, false);
+  const state = transition(kind, readMotion(kind, input), now, prior);
+  if (!replay) {
+    state.previous = state.to;
+    if (preview && preview.owner === owner && preview.kind === kind) state.phase = sampleMotion(preview.state, now).phase;
+  }
+  preview = { owner, kind, state };
+  WebGAL.gameplay.pixiStage?.updateTickerStatus();
+  WebGAL.gameplay.pixiStage?.requestRender();
+}
+
+export function clearMotion(owner: unknown) {
+  if (!preview || preview.owner !== owner) return;
+  preview = undefined;
+  WebGAL.gameplay.pixiStage?.updateTickerStatus();
+  WebGAL.gameplay.pixiStage?.requestRender();
 }
 
 export function windAmount(wind: WindSample, offset: number, strength = wind.strength) {
@@ -140,80 +223,19 @@ type FlatWind = { key: string; foot: number; angle: number; dx: number; dy: numb
 
 export class StageWind {
   private readonly flat = new Map<Container, FlatWind>();
-  private readonly live2d = new WeakMap<Live2DModel, Live2DWindBinding>();
-  private saved?: { raw: string; state: WindState };
-  private draft?: { owner: unknown; state: WindState };
-
   public constructor(private readonly stage: PixiStage, layer: Container) {
     // Lift may extend outside the model's filter frame. Use the temporary frame only during rendering.
     const render = layer.render;
     layer.render = (renderer) => this.withLiftBounds(() => render.call(layer, renderer));
   }
 
-  private state(withPreview = true) {
-    if (withPreview && this.draft) return this.draft.state;
-    const raw = stageStateManager.getCalculationStageState().GameVar[windKey];
-    if (typeof raw !== 'string' || !raw) return undefined;
-    if (this.saved?.raw !== raw) {
-      const state = JSON.parse(raw) as WindState;
-      state.to.lift ??= 0;
-      state.previous.lift ??= 0;
-      if (state.session !== performance.timeOrigin && exportTime() === undefined) {
-        state.start = performance.now() - state.to.fade;
-        state.previous = state.to;
-      }
-      this.saved = { raw, state };
-    }
-    return this.saved.state;
-  }
-
-  private transition(to: Wind, now: number): WindState {
-    const prior = this.state(false);
-    const previous = prior && sampleWind(prior, now);
-    if (!to.enabled) to = { ...(prior?.to ?? to), enabled: false, strength: 0, fade: to.fade };
-    return { previous: previous ?? { ...to, strength: 0 }, to, start: now, phase: previous?.phase || 0 };
-  }
-
-  public setWind(input: unknown, historical: boolean) {
-    const value = windObject(input);
-    const to = readWind(value);
-    const offline = exportTime();
-    const now = offline !== undefined && typeof value.__at === 'number' && Number.isFinite(value.__at)
-      ? value.__at : offline ?? performance.now();
-    const state = this.transition(to, now);
-    if (historical && offline === undefined) state.start -= to.fade;
-    stageStateManager.setStageVar({ key: windKey, value: JSON.stringify({ ...state, session: performance.timeOrigin }) });
-    this.stage.requestLightingRender();
-  }
-
-  public set(owner: unknown, input: unknown, replay = false) {
-    const now = motionTime();
-    const state = this.transition(readWind(input), now);
-    if (!replay) {
-      state.previous = state.to;
-      if (this.draft && this.draft.owner === owner) state.phase = sampleWind(this.draft.state, now).phase;
-    }
-    this.draft = { owner, state };
-    this.stage.requestLightingRender();
-  }
-
-  public clear(owner: unknown) {
-    return this.draft?.owner === owner && this.clearDraft();
-  }
-
-  public clearDraft() {
-    const changed = Boolean(this.draft);
-    this.draft = undefined;
-    return changed;
-  }
-
   public hasAnimation(now = motionTime()) {
-    return inMotion(this.state(), now);
+    return inMotion(motionState('setWind'), now);
   }
 
-  private sample(now = motionTime()) {
-    const state = this.state();
-    return inMotion(state, now) ? sampleWind(state, now) : undefined;
+  public sample(now = motionTime()) {
+    const state = motionState('setWind');
+    return inMotion(state, now) ? sampleMotion(state, now) : undefined;
   }
 
   public bindCharacter(key: string, sprite: Container) {
@@ -226,7 +248,7 @@ export class StageWind {
     const sample: CharacterWindSampler = remaining => {
       const now = frameEnd - remaining * millisecondsPerSecond;
       if (!inMotion(state, now)) return null;
-      const wind = sampleWind(state, now);
+      const wind = sampleMotion(state, now);
       const strength = windTargetStrength(wind, key);
       if (!strength) return null;
       const force = windAmount(wind, offset, strength);
@@ -239,7 +261,7 @@ export class StageWind {
       return result;
     };
     return (delta: number, speed: number) => {
-      state = this.state();
+      state = motionState('setWind');
       if (!state) return undefined;
       frameEnd = motionTime();
       millisecondsPerSecond = speed > 0 ? 1000 / speed : 1000;
@@ -259,18 +281,6 @@ export class StageWind {
     };
   }
 
-  // Pose and wind share one pair of SDK hooks so draw-time changes unwind in reverse order.
-  public live2dBinding(child: DisplayObject, key: string, enableWind: boolean, create = true) {
-    const sprite = child as Live2DModel;
-    if (!sprite.internalModel || sprite.destroyed) return;
-    let binding = this.live2d.get(sprite);
-    if (!binding && create) {
-      binding = bindLive2DWind(sprite, key, () => enableWind ? this.sample() : undefined);
-      if (binding) this.live2d.set(sprite, binding);
-    }
-    return binding;
-  }
-
   public refresh(now = motionTime()) {
     const wind = this.sample(now);
     const figures = this.stage.figureObjects;
@@ -278,10 +288,6 @@ export class StageWind {
       for (const figure of figures) {
         const container = figure.pixiContainer;
         if (!container) continue;
-        if (figure.sourceType === 'live2d' && figure.sourceExt === 'json') {
-          for (const child of container.children) this.live2dBinding(child, figure.key, true);
-          continue;
-        }
         if ((figure.sourceType !== 'img' && figure.sourceType !== 'gif') || figure.sourceExt === 'json') continue;
         const strength = windTargetStrength(wind, figure.key);
         const sprite = container.children[0] as Container | undefined;
@@ -306,10 +312,10 @@ export class StageWind {
   }
 
   private withLiftBounds(render: () => void) {
-    const state = this.state();
+    const state = motionState('setWind');
     const now = motionTime();
     if (!(state?.to.lift || state?.previous.lift) || !inMotion(state, now)) return render();
-    const wind = sampleWind(state, now);
+    const wind = sampleMotion(state, now);
     const changed: [Live2DModel, Live2DModel['overrideBounds']][] = [];
     function setBounds(sprite: Live2DModel, value: Live2DModel['overrideBounds']) {
       sprite.overrideBounds = value;
@@ -322,7 +328,7 @@ export class StageWind {
     try {
       for (const figure of this.stage.figureObjects) {
         const sprite = figure.pixiContainer?.children[0] as Live2DModel | undefined;
-        const reach = sprite && this.live2d.get(sprite)?.liftReachPixels;
+        const reach = sprite && windReach(sprite.internalModel);
         if (!sprite || !reach) continue;
         const pad = reach * wind.lift * windTargetStrength(wind, figure.key) / 10000;
         if (!pad) continue;

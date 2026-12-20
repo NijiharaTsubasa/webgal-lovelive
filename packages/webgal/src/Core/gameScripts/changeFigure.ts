@@ -168,13 +168,11 @@ export function changeFigure(sentence: ISentence): IPerform {
    * 旧立绘的退场由提交阶段（syncFigureSlot）负责，这里只清演算状态，不碰舞台对象。
    */
   if (isIdentityChanged) {
-    const previousCameraGeometry = previousSource && isFreeFigure && content && content !== previousSource
-      ? updateCameraTarget(id, content, frame ?? undefined) : updateCameraTarget(id);
+    updateCameraTarget(id);
     // 必须先卸载旧的动画演出：它的 stopFunction 会写回终态，晚于清空 effects 会把旧变换复活
     WebGAL.gameplay.performController.unmountPerform(`animation-${id}`, true);
     stageStateManager.removeEffectByTargetId(id);
     stageStateManager.removeAnimationSettingsByTarget(id);
-    if (previousCameraGeometry) stageStateManager.updateEffect({ target: id, transform: previousCameraGeometry });
   }
   const setAnimationNames = (key: string, sentence: ISentence) => {
     // 如果立绘被关闭了，那么就不用设置了

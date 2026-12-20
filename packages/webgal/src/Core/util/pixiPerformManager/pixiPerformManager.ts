@@ -5,7 +5,6 @@ import type { PixiEffectOptions } from '@/Core/gameScripts/pixi/effectOptions';
 export interface ILayerResult {
   container: Container;
   tickerKey: string;
-  dispose?: () => void;
 }
 
 export type ILayerGenerator = (options?: PixiEffectOptions) => ILayerResult;

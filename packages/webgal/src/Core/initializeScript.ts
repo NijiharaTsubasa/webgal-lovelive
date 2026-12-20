@@ -48,7 +48,6 @@ export const initializeScript = async (): Promise<void> => {
   loadStyle('./game/userStyleSheet.css');
   // 获得 user Animation
   const animations = initializeUserAnimations();
-  if (!isCameraOfflineExport()) void animations.catch((error) => console.error(error));
   // 获取start场景
   const sceneUrl: string = assetSetter('start.txt', fileType.scene);
   // 场景写入到运行时

@@ -1,8 +1,9 @@
 import type {
-  Cubism2InternalModel, Cubism4InternalModel, Live2DLoader, Live2DModel,
+  Cubism2InternalModel, Cubism4InternalModel, Live2DFactory,
 } from 'pixi-live2d-display-webgal';
 import { accessoryWind, clothTipMotion, clothWind, windAmount, windSeed, windTargetStrength, type WindSample } from './stageWind';
 
+import { WebGAL } from '@/Core/WebGAL';
 import { Live2DPose } from './stageFigurePose';
 
 export type CubismInternalModel = Cubism2InternalModel | Cubism4InternalModel;
@@ -11,33 +12,26 @@ type PhysicsJson = {
   Meta?: { PhysicsDictionary?: { Id: string; Name: string }[] };
   PhysicsSettings?: { Id: string; Output?: { Destination: { Id: string } }[] }[];
 };
-const physicsLabels = new WeakMap<object, Map<string, string>>();
-const installedLoaders = new WeakSet<typeof Live2DLoader>();
-
-export function installWindPhysicsLabels(loader: typeof Live2DLoader) {
-  if (installedLoaders.has(loader)) return;
-  installedLoaders.add(loader);
-  loader.middlewares.unshift(async (context, next) => {
-    await next();
-    const { settings, target, url, result } = context;
-    const inner = target as CubismInternalModel | undefined;
-    if (context.type !== 'json' || !inner?.coreModel || !settings?.physics || url !== settings.physics
-      || inner.settings !== settings || !result) return;
-    // The SDK consumes these definitions to construct physics, so capture the authored labels here.
-    const data = result as PhysicsJson;
-    const labels = new Map<string, string>();
-    if (isCubism2(inner)) {
-      for (const group of data.physics_hair ?? []) {
-        for (const output of group.targets ?? []) labels.set(output.id, group.label || '');
+export function installWindPhysicsLabels(factory: typeof Live2DFactory) {
+  for (const runtime of factory.runtimes) {
+    const createPhysics = runtime.createPhysics;
+    runtime.createPhysics = function (core, data: PhysicsJson) {
+      const physics = createPhysics.call(this, core, data);
+      const labels = new Map<string, string>();
+      if ('getModelContext' in core) {
+        for (const group of data.physics_hair ?? []) {
+          for (const output of group.targets ?? []) labels.set(output.id, group.label || '');
+        }
+      } else {
+        const names = new Map((data.Meta?.PhysicsDictionary ?? []).map(({ Id, Name }) => [Id, Name]));
+        for (const group of data.PhysicsSettings ?? []) {
+          for (const output of group.Output ?? []) labels.set(output.Destination.Id, names.get(group.Id) || '');
+        }
       }
-    } else {
-      const names = new Map((data.Meta?.PhysicsDictionary ?? []).map(({ Id, Name }) => [Id, Name]));
-      for (const group of data.PhysicsSettings ?? []) {
-        for (const output of group.Output ?? []) labels.set(output.Destination.Id, names.get(group.Id) || '');
-      }
-    }
-    physicsLabels.set(inner, labels);
-  });
+      physics.bfxLabels = labels;
+      return physics;
+    };
+  }
 }
 
 type Cubism2Core = Cubism2InternalModel['coreModel'] & {
@@ -74,7 +68,7 @@ function isCubism2(inner: CubismInternalModel): inner is Cubism2InternalModel {
   return 'getModelContext' in inner.coreModel;
 }
 
-export function createRig(inner: CubismInternalModel): Rig {
+function createRig(inner: CubismInternalModel): Rig {
   if (isCubism2(inner)) {
     const model = inner.coreModel as Cubism2Core;
     const ctx = model.getModelContext() as Cubism2Context;
@@ -160,87 +154,82 @@ function buildWindMap(rig: Rig, labels: Map<string, string> | undefined): WindMa
   const entries = new Map<number, Mesh>();
   const groups = { hair: [] as HairParameter[], cloth: [] as Parameter[], accessory: [] as Parameter[] };
   const pose = new Float32Array(rig.parameterCount);
-  let savedCount = 0;
-  try {
-    for (let i = 0; i < pose.length; i++) {
-      pose[i] = rig.get(i);
-      savedCount++;
-      set(i, rig.neutral(i));
-      const raw = String(rig.ids[i]);
-      const id = (raw + ' ' + (labels?.get(raw) || '')).toLowerCase();
-      if (/eye|lash|mouth|brow|face|bodyangle|anglebody|haircolor|opacity|visible|switch|onoff|目|瞳|まつげ|眉|口|色変|切替|表示/.test(id)) continue;
-      const type = /hair|bang|ahoge|kami|髪|髮|毛束/.test(id) ? 'hair'
-        : /ribbon|himo|tie|scarf|tassel|pendant|necklace|earring|fluffy|リボン|ひも|紐|ネクタイ|マフラー|ネックレス|丝带/.test(id) ? 'accessory'
-        : /cloth|skirt|sleeve|coat|jacket|hem|suso|衣|裙|スカート|裾|袖|コート/.test(id) ? 'cloth' : null;
-      if (!type) continue;
-      const parameter = { index: i, lo: rig.min(i), hi: rig.max(i), base: rig.get(i) };
-      if (type === 'hair') {
-        groups.hair.push({
-          ...parameter,
-          fringe: /front|bang|maegami|前髪|前发|前髮/.test(id),
-          seed: windSeed(id),
-          lag: /back|rear|ushiro|後|后/.test(id) ? 1.95 : /side|yoko|横|側|侧/.test(id) ? .9 : 0,
-          vertical: /y\d*$/i.test(raw),
-          axis: 0,
-          extra: 0,
-        });
-      } else {
-        groups[type].push(parameter);
-      }
+  for (let i = 0; i < pose.length; i++) {
+    pose[i] = rig.get(i);
+    set(i, rig.neutral(i));
+    const raw = String(rig.ids[i]);
+    const id = (raw + ' ' + (labels?.get(raw) || '')).toLowerCase();
+    if (/eye|lash|mouth|brow|face|bodyangle|anglebody|haircolor|opacity|visible|switch|onoff|目|瞳|まつげ|眉|口|色変|切替|表示/.test(id)) continue;
+    const type = /hair|bang|ahoge|kami|髪|髮|毛束/.test(id) ? 'hair'
+      : /ribbon|himo|tie|scarf|tassel|pendant|necklace|earring|fluffy|リボン|ひも|紐|ネクタイ|マフラー|ネックレス|丝带/.test(id) ? 'accessory'
+      : /cloth|skirt|sleeve|coat|jacket|hem|suso|衣|裙|スカート|裾|袖|コート/.test(id) ? 'cloth' : null;
+    if (!type) continue;
+    const parameter = { index: i, lo: rig.min(i), hi: rig.max(i), base: rig.get(i) };
+    if (type === 'hair') {
+      groups.hair.push({
+        ...parameter,
+        fringe: /front|bang|maegami|前髪|前发|前髮/.test(id),
+        seed: windSeed(id),
+        lag: /back|rear|ushiro|後|后/.test(id) ? 1.95 : /side|yoko|横|側|侧/.test(id) ? .9 : 0,
+        vertical: /y\d*$/i.test(raw),
+        axis: 0,
+        extra: 0,
+      });
+    } else {
+      groups[type].push(parameter);
     }
-    type SampleGroup = { type: Channel; parameters: Parameter[]; hair?: HairParameter };
-    const sampleGroups: SampleGroup[] = [
-      ...groups.hair.map((parameter): SampleGroup => ({ type: 'hair', parameters: [parameter], hair: parameter })),
-      { type: 'cloth', parameters: groups.cloth }, { type: 'accessory', parameters: groups.accessory },
-    ];
-    for (const { type, parameters, hair } of sampleGroups) {
-      if (!parameters.length) continue;
-      for (const parameter of parameters) set(parameter.index, parameter.lo);
-      update();
-      const low = Array.from({ length: rig.meshCount }, (_, i) => points(i)?.slice());
-      for (const parameter of parameters) set(parameter.index, parameter.hi);
-      update();
-      for (let i = 0; i < rig.meshCount; i++) {
-        const a = low[i];
-        const b = points(i);
-        if (!a?.length || !b) continue;
-        const weights = new Float32Array(a.length / 2);
-        let peak = 0;
-        for (let j = 0; j < a.length; j += 2) {
-          const distance = Math.hypot(b[j] - a[j], b[j + 1] - a[j + 1]) / height;
-          if (distance < .00008) continue;
-          weights[j / 2] = distance / (distance + (type === 'hair' ? .030 : .017));
-          peak = Math.max(peak, weights[j / 2]);
-        }
-        if (!peak) continue;
-        if (!hair) {
-          addWeights(entries, i, type, weights);
-          continue;
-        }
-        let mesh = entries.get(i)?.hair;
-        if (!mesh) {
-          mesh = { base: new Float32Array(a.length), influences: [] };
-          addWeights(entries, i, type, weights).hair = mesh;
-        }
-        const delta = new Float32Array(a.length);
-        for (let j = 0; j < a.length; j += 2) {
-          const dx = b[j] - a[j];
-          const dy = b[j + 1] - a[j + 1];
-          delta[j] = dx;
-          delta[j + 1] = dy;
-          hair.axis += (hair.vertical ? (old ? -dy : dy) : dx) * Math.hypot(dx, dy);
-        }
-        mesh.influences.push({ parameter: hair, delta });
-      }
-      for (const parameter of parameters) set(parameter.index, parameter.base);
-    }
-    update();
-    const liftReach = mapHair(rig, entries);
-    mapCloth(rig, entries);
-    return { rig, entries: [...entries.values()], liftReach, hair: groups.hair };
-  } finally {
-    for (let i = 0; i < savedCount; i++) set(i, pose[i]);
   }
+  type SampleGroup = { type: Channel; parameters: Parameter[]; hair?: HairParameter };
+  const sampleGroups: SampleGroup[] = [
+    ...groups.hair.map((parameter): SampleGroup => ({ type: 'hair', parameters: [parameter], hair: parameter })),
+    { type: 'cloth', parameters: groups.cloth }, { type: 'accessory', parameters: groups.accessory },
+  ];
+  for (const { type, parameters, hair } of sampleGroups) {
+    if (!parameters.length) continue;
+    for (const parameter of parameters) set(parameter.index, parameter.lo);
+    update();
+    const low = Array.from({ length: rig.meshCount }, (_, i) => points(i)?.slice());
+    for (const parameter of parameters) set(parameter.index, parameter.hi);
+    update();
+    for (let i = 0; i < rig.meshCount; i++) {
+      const a = low[i];
+      const b = points(i);
+      if (!a?.length || !b) continue;
+      const weights = new Float32Array(a.length / 2);
+      let peak = 0;
+      for (let j = 0; j < a.length; j += 2) {
+        const distance = Math.hypot(b[j] - a[j], b[j + 1] - a[j + 1]) / height;
+        if (distance < .00008) continue;
+        weights[j / 2] = distance / (distance + (type === 'hair' ? .030 : .017));
+        peak = Math.max(peak, weights[j / 2]);
+      }
+      if (!peak) continue;
+      if (!hair) {
+        addWeights(entries, i, type, weights);
+        continue;
+      }
+      let mesh = entries.get(i)?.hair;
+      if (!mesh) {
+        mesh = { base: new Float32Array(a.length), influences: [] };
+        addWeights(entries, i, type, weights).hair = mesh;
+      }
+      const delta = new Float32Array(a.length);
+      for (let j = 0; j < a.length; j += 2) {
+        const dx = b[j] - a[j];
+        const dy = b[j + 1] - a[j + 1];
+        delta[j] = dx;
+        delta[j + 1] = dy;
+        hair.axis += (hair.vertical ? (old ? -dy : dy) : dx) * Math.hypot(dx, dy);
+      }
+      mesh.influences.push({ parameter: hair, delta });
+    }
+    for (const parameter of parameters) set(parameter.index, parameter.base);
+  }
+  update();
+  const liftReach = mapHair(rig, entries);
+  mapCloth(rig, entries);
+  for (let i = 0; i < pose.length; i++) set(i, pose[i]);
+  return { rig, entries: [...entries.values()], liftReach, hair: groups.hair };
 }
 
 function mapHair(rig: Rig, entries: Map<number, Mesh>) {
@@ -510,37 +499,56 @@ function deformWind(map: WindMap, wind: WindSample, seed: number) {
   }
 }
 
-export type Live2DWindBinding = { readonly liftReachPixels: number; pose?: Live2DPose; getPose(): Live2DPose };
+export function poseData(inner: CubismInternalModel & { bfxPoseData?: Live2DPose }) {
+  return inner.bfxPoseData ??= new Live2DPose(inner, createRig(inner));
+}
 
-export function bindLive2DWind(sprite: Live2DModel, key: string, sample: () => WindSample | undefined): Live2DWindBinding | undefined {
-  const inner = sprite.internalModel as CubismInternalModel;
-  if (!inner.coreModel) return undefined;
-  const seed = windSeed(key);
-  let map: WindMap | undefined;
-  const pixelsPerUnit = isCubism2(inner) ? 1 : inner.pixelsPerUnit;
-  const binding: Live2DWindBinding = {
-    get liftReachPixels() { return (map?.liftReach ?? 0) * pixelsPerUnit; },
-    getPose() { return this.pose ??= new Live2DPose(inner, createRig(inner)); },
-  };
+const models = new WeakMap<object, WindMap>();
+const targets = new WeakMap<object, { key: string; seed: number }>();
+
+export function windReach(model: object) {
+  const inner = model as CubismInternalModel;
+  const map = models.get(inner);
+  return map && map.liftReach * (isCubism2(inner) ? 1 : inner.pixelsPerUnit);
+}
+
+export function bindLive2DWind(inner: CubismInternalModel & { bfxPoseData?: Live2DPose }) {
   function targetWind() {
-    const wind = sample();
+    const stage = WebGAL.gameplay.pixiStage;
+    if (!stage) return;
+    const wind = stage.stageMotion.wind.sample();
+    if (!wind) return;
+    let target = targets.get(inner);
+    if (!target) {
+      const object = stage.figureObjects.find(obj => obj.sourceExt === 'json'
+        && obj.pixiContainer?.children.some(child => 'internalModel' in child && child.internalModel === inner));
+      if (!object) return;
+      target = { key: object.key, seed: windSeed(object.key) };
+      targets.set(inner, target);
+    }
+    const { key, seed } = target;
     const strength = wind && windTargetStrength(wind, key);
-    return wind && strength ? { ...wind, strength } : undefined;
+    return strength ? { ...wind, strength, seed } : undefined;
   }
   inner.on('beforeModelUpdate', () => {
-    binding.pose?.applyParameters();
+    inner.bfxPoseData?.applyParameters();
     const wind = targetWind();
     if (!wind) return;
-    map ??= buildWindMap(createRig(inner), physicsLabels.get(inner));
-    updateHair(map, wind, seed);
+    let map = models.get(inner);
+    if (!map) {
+      map = buildWindMap(createRig(inner), (inner.physics as { bfxLabels?: Map<string, string> } | undefined)?.bfxLabels);
+      models.set(inner, map);
+    }
+    updateHair(map, wind, wind.seed);
   });
   function drawWithWind(draw: () => void) {
+    const map = models.get(inner);
     const wind = map && targetWind();
-    const pose = binding.pose;
+    const pose = inner.bfxPoseData;
     if ((!map || !wind) && !pose?.state) return draw();
+    pose?.moveParts();
+    if (map && wind) deformWind(map, wind, wind.seed);
     try {
-      pose?.moveParts();
-      if (map && wind) deformWind(map, wind, seed);
       draw();
     } finally {
       if (map && wind) for (const entry of map.entries) {
@@ -561,5 +569,4 @@ export function bindLive2DWind(sprite: Live2DModel, key: string, sample: () => W
     const draw = renderer.drawModel;
     renderer.drawModel = () => drawWithWind(() => draw.call(renderer));
   }
-  return binding;
 }

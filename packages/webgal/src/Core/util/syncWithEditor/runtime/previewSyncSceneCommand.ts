@@ -1,5 +1,5 @@
 import { webgalStore } from '@/store/store';
-import { normalizeCameraConfig } from 'webgal-parser/src/camera';
+import { normalizeCameraConfig } from '@/Core/controller/stage/pixi/camera';
 import { setVisibility } from '@/store/GUIReducer';
 import { WebGAL } from '@/Core/WebGAL';
 import { resetStage } from '@/Core/controller/stage/resetStage';
@@ -17,7 +17,6 @@ import { lightingRuntime } from '@/Core/Modules/lighting/lightingRuntime';
 import { assetSetter, fileType } from '@/Core/util/gameAssetsAccess/assetSetter';
 import type { FastPreviewTimeoutPayload, SyncScenePayload, SyncSceneSettleMode } from '@/types/editorPreviewProtocol';
 import { applyPreviewDebugVariables } from './previewDebugVariables';
-import { cameraPreview } from './cameraPreview';
 
 export const FAST_PREVIEW_MAX_DURATION_MS = 500;
 const FAST_PREVIEW_TIMEOUT_CHECK_INTERVAL = 100;
@@ -125,7 +124,6 @@ export async function runFastPreview(
   const targetSentenceId = options.stopBeforeTarget ? Math.max(0, sentenceId - 1) : resolveStopSentenceId(sentenceId);
   const fastPreviewStartTime = performance.now();
   const baseSceneStackDepth = WebGAL.sceneManager.sceneData.sceneStack.length;
-  cameraPreview.clearPreview();
   stopFast();
   WebGAL.gameplay.isFastPreview = true;
   WebGAL.gameplay.lightingFastTarget = false;

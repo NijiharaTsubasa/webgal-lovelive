@@ -7,7 +7,6 @@ const ts = require('typescript');
 
 function fixture({ offlinePlanning = false, offlineRender = false } = {}) {
   const src = path.resolve(__dirname, '../src');
-  const parserCamera = path.resolve(__dirname, '../../parser/src/camera.ts');
   const state = { bgName: 'room.png', freeFigure: [], effects: [], GameVar: {}, live2dMotion: [], PerformList: [] };
   const mounted = new Map();
   const animations = new Map();
@@ -30,7 +29,7 @@ function fixture({ offlinePlanning = false, offlineRender = false } = {}) {
     },
     removeAnimationWithoutSetEndState(key) { animations.delete(key); },
     requestRender() {},
-    requestCameraDepthRender() {},
+    updateTickerStatus() {},
     get figureObjects() { return Array.from(mounted.values()).filter(({ key }) => key !== 'bg-main' && key !== 'stage-main'); },
     get backgroundObjects() { return [mounted.get('bg-main')]; },
   };
@@ -109,7 +108,6 @@ function fixture({ offlinePlanning = false, offlineRender = false } = {}) {
     modules.set(filename, loaded);
     loaded.require = (name) => {
       if (Object.hasOwn(mocks, name)) return mocks[name];
-      if (name === 'webgal-parser/src/camera') return load(parserCamera);
       if (name === '@/Core/controller/stage/pixi/PixiController') {
         const { assignPixiTransform } = load(path.join(src, 'Core/controller/stage/pixi/stageEffectTransform.ts'));
         return { __esModule: true, default: { assignTransform: assignPixiTransform } };

@@ -1,6 +1,6 @@
 import { Bounds, Matrix, RenderTexture, type Application, type Container } from 'pixi.js';
 import type { Cubism2InternalModel, Cubism4InternalModel, Live2DModel } from 'pixi-live2d-display-webgal';
-import { bfxSignature, paletteMeshes, isCubism2, type LegacyMesh } from './stageLive2dPaletteMeshes';
+import { bfxSignature, paletteMeshes, isCubism2 } from './stageLive2dPaletteMeshes';
 
 type CubismModel = Cubism2InternalModel | Cubism4InternalModel;
 type PickSprite = Live2DModel<CubismModel>;
@@ -46,27 +46,9 @@ type LegacyDrawer = Cubism2InternalModel['coreModel']['drawParamWebGL'] & {
 };
 
 function pickRows(sprite: PickSprite): PickRow[] {
-  const model = sprite.internalModel;
-  // The editor uses drawable indices to restore a selection from its cue.
-  const rows: PickRow[] = [];
-  const add = (i: number, slot: number, uv: Float32Array) => {
-    rows[i] = { i, slot, uv, type: 'skip', auto: 'skip', value: 'skip', manual: false };
-  };
-  if (isCubism2(model)) {
-    const context = model.coreModel.getModelContext();
-    for (let i = 0; i < model.drawDataCount; i++) {
-      const draw = context.getDrawData(i) as LegacyMesh | null;
-      if (draw) add(i, draw.getTextureNo(), draw._$ZL());
-    }
-  } else {
-    const core = model.coreModel;
-    const { count } = core.getModel().drawables;
-    for (let i = 0; i < count; i++) add(i, core.getDrawableTextureIndices(i), core.getDrawableVertexUvs(i));
-  }
-  for (const { i, kind } of paletteMeshes(model, sprite)) {
-    if (kind !== 'iris') rows[i].type = rows[i].auto = rows[i].value = kind;
-  }
-  return rows;
+  const rows: Pick<PickRow, 'i' | 'slot' | 'uv' | 'type'>[] = [];
+  paletteMeshes(sprite.internalModel, sprite, rows);
+  return rows.map(row => ({ ...row, value: row.type, auto: row.type, manual: false }));
 }
 
 function atlasImage(sprite: PickSprite, slot: number): ImageData {
@@ -177,7 +159,7 @@ export function bfxPickFigure(
     for (const [index, sprite] of sprites.entries()) {
       const inner = sprite.internalModel as CubismModel & { bfxPartIndex?: number };
       const rows = pickRows(sprite);
-      models[inner.bfxPartIndex ?? index] = { shape: bfxSignature(inner), rows };
+      models[inner.bfxPartIndex ?? 0] = { shape: bfxSignature(inner), rows };
       const restore = captureLayers(sprite, transform, rows, layers);
       try {
         renderer.render(sprite, { renderTexture: rt, transform, clear: index === 0 });
@@ -191,26 +173,21 @@ export function bfxPickFigure(
     stage.requestRender();
   }
 
-  // Apply the atlas alpha in front-to-back order, including unselectable layers.
-  const covered = new Uint8Array(image.width * image.height);
-  const parts: PickRow[] = [];
-  for (let n = layers.length - 1; n >= 0; n--) {
-    const layer = layers[n];
+  for (const layer of layers) {
     const hit = layerMask(layer, image);
-    if (!hit) continue;
-    const { mask, x0, y0, w } = hit;
-    const visible = layer.q.value !== 'skip' ? new Uint8Array(mask.length) : undefined;
+    if (hit) layer.q.hit = { ...hit, visible: new Uint8Array(hit.mask.length) };
+  }
+  const parts = layers.map(layer => layer.q).filter(q => q.hit).reverse();
+  const covered = new Uint8Array(image.width * image.height);
+  for (const part of parts) {
+    const { mask, visible, x0, y0, w } = part.hit!;
     for (let j = 0; j < mask.length; j += w) {
       let at = (y0 + j / w) * image.width + x0;
       for (let i = j; i < j + w; i++, at++) if (mask[i]) {
         const alpha = mask[i] * (255 - covered[at]) / 255;
-        if (visible) visible[i] = alpha;
+        visible[i] = alpha;
         covered[at] += alpha;
       }
-    }
-    if (visible) {
-      layer.q.hit = { ...hit, visible };
-      parts.push(layer.q);
     }
   }
   return { image, models, parts, source: obj.sourceUrl };

@@ -23,7 +23,11 @@ function fixture() {
   };
   const clock = { __exportCurrentSimulationMs: 0, performance: { now: () => 2000, timeOrigin: 1000 } };
   const modules = new Map();
+  const gameplay = {};
   function load(name) {
+    if (name === '@/Core/Modules/perform/performInterface') return { createNonePerform: x => x };
+    if (name === '@/Core/WebGAL') return { WebGAL: { gameplay } };
+    if (name === '@/Core/util/logger') return { logger: { warn() {} } };
     if (name === '@/Core/Modules/stage/stageStateManager') return { stageStateManager };
     if (!modules.has(name)) {
       const exported = {};
@@ -35,12 +39,21 @@ function fixture() {
     }
     return modules.get(name);
   }
-  const { StageWind, readWind, sampleWind, windTargetStrength, installWindPhysicsLabels } = load('./stageWind');
+  const { StageWind, executeMotion, previewMotion, clearMotion, sampleMotion: sampleWind, windTargetStrength } = load('./stageWind');
+  const { installWindPhysicsLabels, bindLive2DWind, poseData } = load('./stageWindLive2D');
   const state = () => JSON.parse(GameVar.__BFX_setWind);
   const figureObjects = [];
   const layer = new PIXI.Container();
-  const makeStage = () => new StageWind({ figureObjects, requestLightingRender() {} }, layer);
-  return { figureObjects, layer, makeStage, clock, state, readWind, sampleWind, windTargetStrength, installWindPhysicsLabels };
+  const makeStage = () => {
+    const wind = new StageWind({ figureObjects }, layer);
+    gameplay.pixiStage = { figureObjects, stageMotion: { wind }, updateTickerStatus() {}, requestRender() {} };
+    return Object.assign(wind, {
+      setWind: input => executeMotion({ commandRaw: 'setWind', content: JSON.stringify(input) }),
+      set: (owner, input, replay) => previewMotion(owner, 'setWind', input, replay),
+      clear: clearMotion,
+    });
+  };
+  return { figureObjects, layer, makeStage, clock, state, sampleWind, windTargetStrength, installWindPhysicsLabels, bindLive2DWind, poseData };
 }
 
 test('3D wind uses fixed-step time, the live sprite transform and the current target or preview', () => {
@@ -81,7 +94,7 @@ test('garments and accessories follow separate waves across authored strengths w
   const frame = stage.bindCharacter('actor', layer);
   function samples(strength, direction, cloth, accessory) {
     clock.__exportCurrentSimulationMs = 0;
-    stage.clearDraft();
+    stage.clear('preview');
     stage.set('preview', { strength, direction, gust: 0, period: 4, hair: 100, cloth, accessory, fade: 0 });
     return Array.from({ length: 9 }, (_, i) => {
       clock.__exportCurrentSimulationMs = i * 500;
@@ -107,14 +120,16 @@ test('garments and accessories follow separate waves across authored strengths w
 });
 
 test('wind interpolates outgoing target groups and continues the interruption from its authored export time', () => {
-  const { makeStage, clock, state, readWind, sampleWind, windTargetStrength } = fixture();
+  const { makeStage, clock, state, sampleWind, windTargetStrength } = fixture();
   const stage = makeStage();
-  const input = readWind({ direction: '-1', period: .01, fade: 999999, lift: 2000, strength: 'bad', target: '  A，B  ' });
-  assert.deepEqual({ ...input }, {
+  stage.setWind({ direction: '-1', period: .01, fade: 999999, lift: 2000, strength: 'bad', target: '  A，B  ' });
+  assert.deepEqual(state().to, {
     enabled: true, strength: 38, direction: -1, gust: 40, period: .5,
     hair: 100, lift: 1000, cloth: 75, accessory: 65, flat: 22, target: 'A，B', fade: 50000,
   });
-  assert.throws(() => readWind('[]'), /JSON/);
+  const before = state();
+  stage.setWind([]);
+  assert.deepEqual(state(), before);
   stage.setWind({ strength: 80, direction: -1, target: 'A，B', fade: 0 }, false);
   clock.__exportCurrentSimulationMs = 2500;
   stage.setWind({ strength: 60, direction: 1, target: 'B,C', fade: 1000, __at: 1100 }, true);
@@ -176,8 +191,10 @@ test('flat wind pivots eligible images and GIFs at their foot while a draft take
     if (index < 2) assert.ok(sprite.skew.x < .21);
     else assert.equal(sprite.skew.x, .21);
   }
-  assert.equal(stage.clear('unrelated'), false);
-  assert.equal(stage.clear('dialog'), true);
+  stage.clear('unrelated');
+  stage.refresh();
+  assert.ok(image.skew.x < .21);
+  stage.clear('dialog');
   stage.refresh();
   for (const sprite of sprites) {
     assert.ok(Math.abs(sprite.skew.x - .21) < 1e-10);
@@ -254,19 +271,17 @@ function makeLive2D(old, render) {
 
 for (const old of [true, false]) {
   test(`Cubism ${old ? 2 : 4} applies wind after physics and restores draw-time vertices and bounds`, async () => {
-    const { layer, figureObjects, makeStage, installWindPhysicsLabels } = fixture();
+    const { layer, figureObjects, makeStage, installWindPhysicsLabels, bindLive2DWind } = fixture();
     let drawn;
     let failDraw = false;
     const rig = makeLive2D(old, (vertices) => {
       drawn = vertices.map((mesh) => mesh.slice());
       if (failDraw) throw new Error('draw interrupted');
     });
-    const loader = { middlewares: [] };
-    installWindPhysicsLabels(loader);
-    await loader.middlewares[0]({
-      type: 'json', settings: rig.model.settings, target: rig.model, url: rig.model.settings.physics,
-      result: rig.physics,
-    }, async () => {});
+    const runtime = { createPhysics: () => ({}) };
+    installWindPhysicsLabels({ runtimes: [runtime] });
+    rig.model.physics = runtime.createPhysics(rig.model.coreModel, rig.physics);
+    bindLive2DWind(rig.model);
     const sprite = new PIXI.Container();
     const base = { x0: 1, x1: 2, y0: 3, y1: 4 };
     Object.assign(sprite, { internalModel: rig.model, overrideBounds: base });
@@ -306,11 +321,12 @@ for (const old of [true, false]) {
 }
 
 for (const old of [true, false]) test('Cubism ' + (old ? 2 : 4) + ' pose transitions and scoped part offsets', () => {
-  const { makeStage, clock } = fixture();
-  const stage = makeStage();
+  const { makeStage, clock, bindLive2DWind, poseData } = fixture();
+  makeStage();
   let rendered;
   const { model, vertices, values, sdkUpdate, draw } = makeLive2D(old, points => { rendered = points[0].slice(); });
-  const pose = stage.live2dBinding({ internalModel: model }, 'hero', true).getPose();
+  bindLive2DWind(model);
+  const pose = poseData(model);
   assert.deepEqual(Array.from(pose.data.parts, p => p.id), old ? ['arm'] : ['arm', 'body']);
   pose.state = {
     from: { p: { OpaqueFringe: -.6 }, d: {} },

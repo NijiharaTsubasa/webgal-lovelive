@@ -1,5 +1,5 @@
 import { installLive2DRetarget } from './live2dRetarget';
-import { installWindPhysicsLabels } from './controller/stage/pixi/stageWind';
+import { bindLive2DWind, installWindPhysicsLabels } from './controller/stage/pixi/stageWindLive2D';
 import { prepareLive2dPaletteModel } from './controller/stage/pixi/stageLive2dPalette';
 
 declare global {
@@ -77,10 +77,36 @@ export class Live2DCore {
           console.warn('live2d plugin load failed');
           return;
         }
-        const { Cubism2InternalModel, Cubism4InternalModel, Live2DFactory, Live2DLoader, Live2DModel, SoundManager, config } =
+        const { Cubism2InternalModel, Cubism4InternalModel, Cubism4ModelSettings, Live2DFactory, Live2DLoader, Live2DModel, SoundManager, config } =
           await import('pixi-live2d-display-webgal');
-        installWindPhysicsLabels(Live2DLoader);
-        Live2DFactory.live2DModelMiddlewares.push(async ({ internalModel, live2dModel }, next) => {
+        installWindPhysicsLabels(Live2DFactory);
+        Live2DLoader.middlewares.unshift(async (context, next) => {
+          const { settings, target, url } = context;
+          if (!(settings instanceof Cubism4ModelSettings) || settings.moc !== url || context.type !== 'arraybuffer') return next();
+          const displayInfo = settings.json.FileReferences.DisplayInfo;
+          if (!displayInfo) return next();
+          const [, info] = await Promise.all([next(), Live2DLoader.load<{
+            Parameters?: Array<{ Id: string; Name: string }>; Parts?: Array<{ Id: string; Name: string }>;
+          }>({ settings, url: displayInfo, type: 'json', target }).catch(() => null)]);
+          Object.assign(settings, { bfxParameters: info?.Parameters, bfxParts: info?.Parts });
+        });
+        const from = Live2DModel.from;
+        Live2DModel.from = async function (source, options) {
+          const sprite = await from.call(this, source, options);
+          if (sprite.internalModel instanceof Cubism4InternalModel) installLive2DRetarget(sprite.internalModel);
+          return sprite;
+        } as typeof from;
+        const fromSync = Live2DModel.fromSync;
+        Live2DModel.fromSync = function (source, options) {
+          const sprite = fromSync.call(this, source, options);
+          const attach = () => {
+            if (sprite.internalModel instanceof Cubism4InternalModel) installLive2DRetarget(sprite.internalModel);
+          };
+          if (!sprite.textures?.length) sprite.once('textureLoaded', attach);
+          if (sprite.internalModel) attach();
+          return sprite;
+        } as typeof fromSync;
+        Live2DFactory.live2DModelMiddlewares.push(async ({ internalModel }, next) => {
           if (internalModel instanceof Cubism2InternalModel) {
             const { coreModel } = internalModel;
             const modelContext = coreModel.getModelContext() as ReturnType<typeof coreModel.getModelContext> & {
@@ -116,7 +142,6 @@ export class Live2DCore {
               draw();
             };
           } else if (internalModel instanceof Cubism4InternalModel) {
-            installLive2DRetarget(internalModel);
             const { breath, coreModel } = internalModel;
             const parameter = (parameterId: string, peak: number, cycle: number) =>
               ({ parameterId, offset: 0, peak, cycle, weight: .5 });
@@ -138,7 +163,11 @@ export class Live2DCore {
               breath.updateParameters(coreModel, dt / 1000);
             };
           }
-          if (internalModel) await prepareLive2dPaletteModel(live2dModel, internalModel);
+          if (internalModel instanceof Cubism2InternalModel || internalModel instanceof Cubism4InternalModel) {
+            bindLive2DWind(internalModel);
+            Object.assign(internalModel, { bfxPartIndex: 0 });
+            prepareLive2dPaletteModel(internalModel);
+          }
           await next();
         });
         this.Live2DModel = Live2DModel;

@@ -2,7 +2,7 @@ import { filters } from 'pixi.js';
 import {
   cameraClone, cameraGeometry, easeCamera, normalizeCameraConfig, parseCameraPack, sampleCameraTrack,
   type CameraDepth, type CameraPlan,
-} from 'webgal-parser/src/camera';
+} from '@/Core/controller/stage/pixi/camera';
 import {
   applyCameraGeometry, buildStageCamera, CAMERA_PACK_KEY, readCameraGeometry, readCameraStage,
 } from '@/Core/controller/stage/pixi/cameraStage';
@@ -27,7 +27,7 @@ let preview: { signature: string; plan: CameraPlan; originals: PreviewSnapshot[]
 let savedPack: unknown;
 let savedDepth: CameraDepth | undefined;
 let hadDepth = false;
-const depthFilters = new WeakMap<WebGALPixiContainer, { filter: InstanceType<typeof filters.BlurFilter>; destroy: () => void }>();
+type DepthContainer = WebGALPixiContainer & { bfxDepth?: InstanceType<typeof filters.BlurFilter> | null };
 
 export const cameraPreview = {
   version: '1.2.1',
@@ -152,11 +152,7 @@ export const cameraPreview = {
     const raw = stageStateManager.getCalculationStageState().GameVar[CAMERA_PACK_KEY];
     if (savedPack !== raw) {
       savedPack = raw;
-      try {
-        savedDepth = parseCameraPack(raw).depth;
-      } catch {
-        savedDepth = undefined;
-      }
+      savedDepth = raw ? parseCameraPack(raw).depth : undefined;
     }
     const move = cameraPreview.depthMove;
     const plan = preview?.plan ?? move?.plan;
@@ -164,8 +160,7 @@ export const cameraPreview = {
     let to = savedDepth;
     let t = 1;
     if (plan?.hasDepth && plan.config.action !== 'capture') {
-      const elapsed = move ? performance.now() - move.epoch : 0;
-      let time = preview?.at ?? elapsed;
+      let time = preview?.at ?? (performance.now() - move!.epoch);
       from = plan.previousDepth;
       for (const point of plan.config.points) {
         to = plan.config.action === 'move' ? point.depth : undefined;
@@ -177,9 +172,9 @@ export const cameraPreview = {
         from = to;
         if (plan.config.action === 'restore') break;
       }
-      if (!preview && elapsed >= plan.duration) {
+      if (!preview && performance.now() - move!.epoch >= plan.duration) {
         cameraPreview.depthMove = null;
-        stage.requestCameraDepthRender();
+        stage.updateTickerStatus();
       }
     }
     if (!from && !to && !hadDepth) return;
@@ -190,8 +185,8 @@ export const cameraPreview = {
     const startFocus = hasFocus(from);
     const endFocus = from === to ? startFocus : hasFocus(to);
     for (const object of [...stage.backgroundObjects, ...stage.figureObjects]) {
-      const container = object.pixiContainer;
-      if (!container || container.destroyed) continue;
+      const container = object.pixiContainer as DepthContainer | null;
+      if (!container) continue;
       const background = stage.backgroundObjects.includes(object);
       const key = object.lightingReceiverKey || object.key;
       const amount = (depth: CameraDepth | undefined, active: boolean) => {
@@ -200,25 +195,18 @@ export const cameraPreview = {
         return depth.all || depth.blurIds?.includes(key) || (active && !focused(depth, key)) ? depth.others : 0;
       };
       const strength = amount(from, startFocus) * (1 - t) + amount(to, endFocus) * t;
-      let owned = depthFilters.get(container);
+      let filter = container.bfxDepth;
       if (strength > 0.01) {
-        if (!owned) {
-          const filter = new filters.BlurFilter(strength, 3);
+        if (!filter) {
+          filter = container.bfxDepth = new filters.BlurFilter(strength, 3);
           filter.repeatEdgePixels = background;
-          const destroy = () => filter.destroy();
-          owned = { filter, destroy };
-          depthFilters.set(container, owned);
-          container.once('destroyed', destroy);
         }
-        const { filter } = owned;
         if (filter.blur !== strength) filter.blur = strength;
         if (!container.filters?.includes(filter)) container.filters = [...container.filters || [], filter];
-      } else if (owned) {
-        const { filter, destroy } = owned;
+      } else if (filter) {
         container.filters = (container.filters || []).filter((item) => item !== filter);
-        depthFilters.delete(container);
-        container.removeListener('destroyed', destroy);
-        destroy();
+        container.bfxDepth = null;
+        filter.destroy();
       }
     }
   },

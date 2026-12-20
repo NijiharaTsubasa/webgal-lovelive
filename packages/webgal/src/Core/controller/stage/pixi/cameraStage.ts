@@ -11,12 +11,11 @@ import {
   type CameraGeometry,
   type CameraObject,
   type CameraTrack,
-} from 'webgal-parser/src/camera';
+} from '@/Core/controller/stage/pixi/camera';
 import { WebGAL } from '@/Core/WebGAL';
-import { FIGURE_POSITIONS, figureStateKeyByPosition, normalizeFigureBounds } from '@/Core/Modules/stage/stageInterface';
+import { FIGURE_POSITIONS, figureStateKeyByPosition } from '@/Core/Modules/stage/stageInterface';
 import type { IFigurePosition, IStageState } from '@/Core/Modules/stage/stageInterface';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
-import { isCharacterLoadingBusy } from '@/Core/util/sceneCharacterLoading';
 import { offlineExportHost } from '@/Core/util/offlineExportHost';
 import { logger } from '@/Core/util/logger';
 import type PixiStage from './PixiController';
@@ -24,10 +23,6 @@ import type { WebGALPixiContainer } from './WebGALPixiContainer';
 import { assignPixiTransform } from './stageEffectTransform';
 
 export const CAMERA_PACK_KEY = '__WEBGAL_CAMERA';
-export function hasCameraComposition(): boolean {
-  return Boolean(stageStateManager.getCalculationStageState().GameVar[CAMERA_PACK_KEY]);
-}
-
 export function getActiveStageCamera() {
   const controller = WebGAL.gameplay.performController;
   return controller.performList.find((perform) => perform.performName === 'webgal-camera')
@@ -49,7 +44,6 @@ export function updateCameraTarget(target: string, source?: string, change?: Cam
   const index = pack.entries.findIndex((entry) => entry.target === target);
   if (index < 0) return;
   const entry = pack.entries[index];
-  const previous = source ? cameraClone(entry.last) : undefined;
   if (!source && !single) {
     pack.entries.splice(index, 1);
   } else {
@@ -84,7 +78,6 @@ export function updateCameraTarget(target: string, source?: string, change?: Cam
     active?.dropTarget?.(target, entry, manual && !single);
   }
   stageStateManager.setStageVar({ key: CAMERA_PACK_KEY, value: JSON.stringify(pack) });
-  return previous;
 }
 
 export interface CameraStageObject extends CameraObject {
@@ -104,13 +97,8 @@ export function readCameraStage(
   const objects: CameraStageObject[] = [];
   const add = (target: string, kind: CameraObject['kind'], source: string, position: IFigurePosition = 'center') => {
     const mounted = stage?.getStageObjByKey(target);
-    const bounds = state.live2dMotion.find((motion) => motion.target === target)?.overrideBounds;
-    const figureIdentity = JSON.stringify([source, position, normalizeFigureBounds(bounds)]);
-    const sameSource = kind === 'stage' || (kind === 'figure' && mounted?.figureIdentity
-      ? mounted.figureIdentity === figureIdentity
-      : mounted?.sourceUrl === source);
-    const container = sameSource && !mounted?.isExiting ? mounted?.pixiContainer ?? undefined : undefined;
-    const ready = Boolean(container && !container.destroyed && (target === 'stage-main' || container.children.length > 0));
+    const container = mounted?.pixiContainer ?? undefined;
+    const ready = Boolean(container && (target === 'stage-main' || container.children.length > 0));
     const fallbackSlotX: Partial<Record<IFigurePosition, number>> = {
       left: size.width / 2 - 430, right: size.width / 2 + 430,
       left13: size.width / 3, right13: size.width * 2 / 3,
@@ -201,7 +189,6 @@ export function applyCameraAppearance(
 }
 
 export function reconcileCameraAnchor(stage: PixiStage, container: WebGALPixiContainer) {
-  if (container.destroyed || WebGAL.gameplay.pixiStage !== stage || isCharacterLoadingBusy()) return;
   try {
     const state = stageStateManager.getCalculationStageState();
     const pack = parseCameraPack(state.GameVar[CAMERA_PACK_KEY]);
@@ -260,7 +247,7 @@ export async function prepareCameraStageForPreview(isLatest: () => boolean, cont
     .filter((object) => object.kind !== 'stage' && (!focus || focus.has(object.target))).map((object) => object.target);
   const embedder = cameraHost.__pwClock?.controller?._embedder;
   const now = embedder ? () => embedder.performanceNow() : () => performance.now();
-  const wallTimer = offlineExportHost?.scheduleResourceTask ?? (embedder ? embedder.setTimeout.bind(embedder) : setTimeout);
+  const wallTimer = (embedder ? embedder.setTimeout.bind(embedder) : setTimeout);
   const started = now();
   while (isLatest() && targets.some((target) => {
     const object = stage.getStageObjByKey(target);

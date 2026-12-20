@@ -1,7 +1,7 @@
 import type { ILayerResult } from '@/Core/util/pixiPerformManager/pixiPerformManager';
 import { WEBGAL_NONE } from '@/Core/constants';
 import type { AnimationFrame } from '@/Core/Modules/animations';
-import type { CameraAxes, CameraEntry, CameraTrack } from 'webgal-parser/src/camera';
+import type { CameraAxes, CameraEntry, CameraTrack } from '@/Core/controller/stage/pixi/camera';
 
 export type PerformAnimationTimeline = AnimationFrame[] & { cameraGeometry?: boolean; cameraRotation?: boolean };
 

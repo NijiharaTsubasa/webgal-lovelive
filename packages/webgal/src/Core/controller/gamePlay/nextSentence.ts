@@ -175,8 +175,8 @@ export const continueSentence = async (keepCameraEntries = false) => {
 export const nextSentence = async () => {
   if (offlineExportHost?.beforeNext() === false) return;
   if (isCharacterLoadingBusy()) return;
-  if (isOrdinaryCameraCutPending()) return finishOrdinaryCameraCut();
   WebGAL.events.userInteractNext.emit();
+  if (isOrdinaryCameraCutPending()) return finishOrdinaryCameraCut();
 
   const GUIState = webgalStore.getState().GUI;
   if (GUIState.showTitle) {

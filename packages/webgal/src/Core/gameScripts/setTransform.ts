@@ -26,15 +26,15 @@ export const setTransform = (sentence: ISentence): IPerform => {
   const target = getStringArgByKey(sentence, 'target') ?? '0';
   const keep = getBooleanArgByKey(sentence, 'keep') ?? false;
   const parallel = getBooleanArgByKey(sentence, 'parallel') ?? false;
-  const track = getActiveStageCamera()?.cameraTrack?.(target);
-  const writeFullEffect = !track && !parallel && !(getBooleanArgByKey(sentence, 'ignoreDefault') ?? false);
-
+  const defaults = !parallel && !(getBooleanArgByKey(sentence, 'ignoreDefault') ?? false);
   const performInitName = `animation-${target}`;
   const performName = parallel ? `${performInitName}#${animationName}` : performInitName;
 
   if (!parallel) WebGAL.gameplay.performController.unmountPerform(performInitName, true);
 
   const frame = parseSetTransformFrame(animationString);
+  const track = getActiveStageCamera()?.cameraTrack?.(target);
+  const writeFullEffect = !track && defaults;
   const turn = frame?.rotation != null && Number.isFinite(frame.rotation);
   if (frame) {
     animationObj = generateTransformAnimationObj(target, frame, duration, ease, writeFullEffect);
@@ -50,7 +50,6 @@ export const setTransform = (sentence: ISentence): IPerform => {
           continue;
         }
         if (!live) continue;
-        first[key] = { ...first[key] };
         const current = key === 'scale' ? live.scale : live;
         for (const axis of ['x', 'y'] as const) {
           if (axes[axis] != null) first[key]![axis] = current[axis];
@@ -59,9 +58,9 @@ export const setTransform = (sentence: ISentence): IPerform => {
       if (turn) first.rotation = live?.rotation ?? track.start.rotation ?? 0;
       if (turn || frame.position || frame.scale) {
         track.manual = {
+          ...track.manual, ...frame,
           position: { ...track.manual?.position, ...frame.position },
           scale: { ...track.manual?.scale, ...frame.scale },
-          rotation: frame.rotation ?? track.manual?.rotation,
         };
       }
     }

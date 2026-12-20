@@ -102,8 +102,7 @@ export class GltfCharacterRuntime {
   }
   private poseInfo?: Awaited<ReturnType<OffscreenCharacter['getLive2DPoseData']>>;
   private readingPose = false;
-  private pose?: FigurePose | null;
-  private mix = 1;
+  private hasPose = false;
 
   // Terre polls the same synchronous API for both native Live2D and glTF sprites.
   public poseData() {
@@ -118,15 +117,9 @@ export class GltfCharacterRuntime {
   }
 
   public setPose(pose: FigurePose | null | undefined, mix: number) {
-    if (!pose && !this.pose) return;
-    if (this.pose === pose && mix === this.mix) return;
-    const preparation = this.character.setLive2DPoseParameters(pose?.to.p ?? null, pose?.from?.p, mix);
-    this.pose = pose;
-    this.mix = mix;
-    return preparation?.catch(error => {
-      if (this.pose === pose && this.mix === mix) this.mix = NaN;
-      throw error;
-    });
+    if (!pose && !this.hasPose) return;
+    this.hasPose = !!pose;
+    return this.character.setLive2DPoseParameters(pose?.to.p ?? null, pose?.from?.p, mix);
   }
 
   public get portraitSource() { return this.character; }

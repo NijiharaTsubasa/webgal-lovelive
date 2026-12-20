@@ -28,7 +28,7 @@ import { createGltfCharacter, gltfCanvasSize, type GltfCharacterRuntime } from '
 import { takePreparedGltfCharacter } from '@/Core/Modules/gltf/gltfSceneResidency';
 import { GltfCharacterSprite } from './GltfCharacterSprite';
 import { webgalStore } from '@/store/store';
-import { hasCameraComposition, isCameraOfflineExport, isOrdinaryCameraPlayback, reconcileCameraAnchor } from './cameraStage';
+import { isCameraOfflineExport, isOrdinaryCameraPlayback, reconcileCameraAnchor } from './cameraStage';
 import { cameraPreview } from '@/Core/util/syncWithEditor/runtime/cameraPreview';
 import { loadCameraCutLive2d, mountImageInCameraCut, takeCameraCutModel } from '@/Core/controller/gamePlay/ordinaryCameraCut';
 import { getAnimateDuration } from '@/Core/Modules/animationFunctions';
@@ -158,7 +158,6 @@ export default class PixiStage {
   private isRenderPending = false;
   // 更新 ticker 状态的防抖标记
   private isTickerUpdatePending = false;
-  private stageEffectsAnimating = false;
   private lightingPresentationActive = true;
   private referenceBoxWaiters = new Map<string, Set<() => void>>();
 
@@ -232,7 +231,6 @@ export default class PixiStage {
     );
     this.currentApp = app;
     this.stageMotion = new StageMotion(this, app);
-    if (!offlineExportHost) app.ticker.add(this.updateStageEffects, this, PIXI.UPDATE_PRIORITY.LOW + 1);
     let showTitle = webgalStore.getState().GUI.showTitle;
     webgalStore.subscribe(() => {
       const nextShowTitle = webgalStore.getState().GUI.showTitle;
@@ -258,35 +256,13 @@ export default class PixiStage {
       this.isRenderPending = false;
       if (webgalStore.getState().GUI.showTitle || !this.lightingPresentationActive) return;
       if (!this.currentApp?.ticker.started) {
-        this.updateStageEffects();
         this.currentApp?.render();
       }
     });
   }
 
-  public requestLightingRender() {
-    this.updateTickerStatus();
-    this.requestRender();
-  }
-
-  public requestCameraDepthRender() {
-    this.updateTickerStatus();
-    this.requestRender();
-  }
-
   public setLightingPresentationActive(active: boolean) {
     this.lightingPresentationActive = active;
-    this.requestLightingRender();
-  }
-
-  private updateStageEffects() {
-    if (offlineExportHost) return;
-    this.stageMotion.refresh();
-    cameraPreview.drawDepth(this);
-    lightingRuntime?.refresh();
-    const animating = Boolean(cameraPreview.depthMove) || this.stageMotion.hasAnimation() || (lightingRuntime?.needsAnimation() ?? false);
-    if (this.stageEffectsAnimating === animating) return;
-    this.stageEffectsAnimating = animating;
     this.updateTickerStatus();
   }
 
@@ -743,10 +719,8 @@ export default class PixiStage {
         const render = offlineExportHost?.shouldRenderGltfFrames?.() !== false;
         const speed = app?.ticker.speed ?? 1;
         const delta = ((app?.ticker.elapsedMS ?? 0) * speed) / 1000;
-        if (!object.isExiting) {
-          this.stageMotion.updateCharacterPose(object.key, runtime)?.catch(error => logger.error('glTF pose failed', error));
-        }
-        runtime.update(delta, render, !object.isExiting ? windForFrame?.(delta, speed) : undefined);
+        this.stageMotion.updateCharacterPose(object, runtime)?.catch(error => logger.error('glTF pose failed', error));
+        runtime.update(delta, render, windForFrame?.(delta, speed));
         if (render) texture.baseTexture.update();
       } catch (error) {
         logger.error('glTF character update failed', error);
@@ -795,7 +769,7 @@ export default class PixiStage {
           loaded.setMouth(mouth === null ? null : mouth < 50 ? 0 : Math.min(1, (mouth - 50) / 50));
         }
         if (!object.isExiting) {
-          const pendingPose = this.stageMotion.updateCharacterPose(object.key, loaded);
+          const pendingPose = this.stageMotion.updateCharacterPose(object, loaded);
           if (pendingPose) await pendingPose;
         }
         if (!alreadyPrepared) await loaded.prepare();
@@ -1923,12 +1897,6 @@ export default class PixiStage {
     }
   }
 
-  public reconcileMountedCameraAnchor(container: WebGALPixiContainer): void {
-    if (!hasCameraComposition()) return;
-    // Prepared glTF actors may mount synchronously during the stage commit.
-    queueMicrotask(() => reconcileCameraAnchor(this, container));
-  }
-
   private callLoader() {
     if (!this.assetLoader.loading) {
       const front = this.loadQueue.shift();
@@ -2124,7 +2092,12 @@ export default class PixiStage {
           break;
       }
       container.addChild(childContainer);
-      this.reconcileMountedCameraAnchor(container);
+      if (childContainer instanceof GltfCharacterSprite) {
+        // glTF layout may still adjust base X or finish the outer stage commit after this call.
+        queueMicrotask(() => {
+          if (!container.destroyed && WebGAL.gameplay.pixiStage === this) reconcileCameraAnchor(this, container);
+        });
+      } else reconcileCameraAnchor(this, container);
     } catch (error) {
       console.error('设置容器初始位置失败:', error);
     }
@@ -2156,7 +2129,7 @@ export default class PixiStage {
     });
   }
 
-  private updateTickerStatus() {
+  public updateTickerStatus() {
     // Keep resident actors, but stop their updates and canvas uploads while covered by the title.
     if (webgalStore.getState().GUI.showTitle || !this.lightingPresentationActive) {
       this.currentApp?.ticker.stop();
@@ -2185,9 +2158,8 @@ export default class PixiStage {
           obj.sourceType === 'gif',
       );
 
-      this.stageEffectsAnimating = !offlineExportHost
-        && (Boolean(cameraPreview.depthMove) || this.stageMotion.hasAnimation() || (lightingRuntime?.needsAnimation() ?? false));
-      const shouldRun = hasActiveAnimations || hasDynamicObjects || this.stageEffectsAnimating;
+      const shouldRun = hasActiveAnimations || hasDynamicObjects || (!offlineExportHost &&
+        (Boolean(cameraPreview.depthMove) || this.stageMotion.hasAnimation() || lightingRuntime?.needsTicker(this)));
 
       if (shouldRun) {
         if (!app.ticker.started) {
@@ -2197,7 +2169,6 @@ export default class PixiStage {
       } else {
         if (app.ticker.started) {
           app.ticker.stop();
-          this.updateStageEffects();
           this.currentApp?.render();
           logger.debug('Ticker: STOPPED');
         } else {

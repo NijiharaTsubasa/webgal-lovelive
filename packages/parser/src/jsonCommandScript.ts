@@ -2,8 +2,6 @@ import { commandType, type ISentence } from './interface/sceneInterface';
 import type { fileType } from './interface/assets';
 import { argsParser } from './scriptParser/argsParser';
 
-const jsonCommand = /^\s*(setCamera|setHandheld|setWind|setLighting)\s*:/;
-
 function scanJsonEnd(text: string): number {
   const first = text[0];
   if (first !== '{' && first !== '[' && first !== '"') return -1;
@@ -43,14 +41,34 @@ function splitComment(text: string): [string, string] {
   return [text, ''];
 }
 
-export function parseJsonCommandSentence(
-  raw: string,
-  assetSetter: (fileName: string, assetType: fileType) => string,
-  lineNumber = 0,
-): ISentence | null {
-  const match = jsonCommand.exec(raw);
+interface SentenceOptions {
+  assetSetter: (fileName: string, assetType: fileType) => string;
+  lineNumber: number;
+  commandId?: commandType;
+}
+
+export function bfxParse(raw: string, options: SentenceOptions): ISentence {
+  const match = /^\s*(setHandheld|setWind)\s*:/.exec(raw)!;
+  const result = parseSetLightingSentence(raw.replace(match[0], 'setLighting:'), {
+    ...options, commandId: match[1] === 'setHandheld' ? commandType.setHandheld : commandType.setWind,
+  })!;
+  result.commandRaw = match[1];
+  return result;
+}
+
+export function parseSetCameraSentence(raw: string, options: SentenceOptions): ISentence | null {
+  if (!/^\s*setCamera\s*:/.test(raw)) return null;
+  const sentence = parseSetLightingSentence(raw.replace(/^(\s*)setCamera(\s*:)/, '$1setLighting$2'), {
+    ...options, commandId: commandType.setCamera,
+  })!;
+  sentence.commandRaw = 'setCamera';
+  return sentence;
+}
+
+export function parseSetLightingSentence(raw: string, options: SentenceOptions): ISentence | null {
+  const match = /^\s*setLighting\s*:/.exec(raw);
   if (!match) return null;
-  const commandRaw = match[1];
+  const { commandId = commandType.setLighting, assetSetter, lineNumber } = options;
   const body = raw.slice(match[0].length).trimStart();
   const jsonEnd = scanJsonEnd(body);
   let content: string;
@@ -69,8 +87,8 @@ export function parseJsonCommandSentence(
     inlineComment = '';
   }
   return {
-    command: commandType[commandRaw as 'setCamera' | 'setHandheld' | 'setWind' | 'setLighting'],
-    commandRaw,
+    command: commandId,
+    commandRaw: 'setLighting',
     content,
     args: remainder.trim() ? argsParser(remainder, assetSetter) : [],
     sentenceAssets: [],
@@ -82,20 +100,40 @@ export function parseJsonCommandSentence(
   };
 }
 
-export function prepareJsonCommandSceneText(raw: string): string {
+export function prepareCameraSceneText(raw: string): string {
   const lines = raw.replaceAll('\r', '').split('\n');
   for (let index = 0; index < lines.length; index++) {
-    const match = jsonCommand.exec(lines[index]);
+    const match = /^\s*(?:setCamera|setHandheld|setWind)\s*:/.exec(lines[index]);
     if (!match) continue;
     const first = lines[index].slice(match[0].length).trimStart();
     if (!first.startsWith('{') || scanJsonEnd(first) >= 0) continue;
     let text = first;
     let end = index;
-    const lighting = match[1] === 'setLighting';
-    const maxLines = lighting ? 4096 : 256;
-    for (let next = index + 1; next < lines.length && next <= index + maxLines; next++) {
+    for (let next = index + 1; next < lines.length && next <= index + 256; next++) {
       if (/^[A-Za-z_][\w]*\s*:/.test(lines[next].trim())) break;
-      if (lighting && text.length + 1 + lines[next].length > 1024 * 1024) break;
+      text += '\n' + lines[next];
+      if (scanJsonEnd(text) >= 0) { end = next; break; }
+    }
+    for (let line = index; line < end; line++) {
+      if (!lines[line].endsWith('\\')) lines[line] += '\\';
+    }
+    index = end;
+  }
+  return lines.join('\n');
+}
+
+export function prepareLightingSceneText(raw: string): string {
+  const lines = raw.replaceAll('\r', '').split('\n');
+  for (let index = 0; index < lines.length; index++) {
+    const match = /^\s*setLighting\s*:/.exec(lines[index]);
+    if (!match) continue;
+    const first = lines[index].slice(match[0].length).trimStart();
+    if (!first.startsWith('{') || scanJsonEnd(first) >= 0) continue;
+    let text = first;
+    let end = index;
+    for (let next = index + 1; next < lines.length && next <= index + 4096; next++) {
+      if (/^[A-Za-z_][\w]*\s*:/.test(lines[next].trim())) break;
+      if (text.length + 1 + lines[next].length > 1024 * 1024) break;
       text += '\n' + lines[next];
       if (scanJsonEnd(text) >= 0) { end = next; break; }
     }

@@ -1,7 +1,7 @@
 import {
   cameraClone, cameraGeometry, cameraSameGeometry, normalizeCameraConfig, parseCameraPack, planCamera,
   sampleCameraTrack, type CameraGeometry, type CameraPlan,
-} from 'webgal-parser/src/camera';
+} from '@/Core/controller/stage/pixi/camera';
 import type { ISentence } from '@/Core/controller/scene/sceneInterface';
 import type { IAnimationObject } from '@/Core/controller/stage/pixi/PixiController';
 import {
@@ -130,7 +130,8 @@ export const setCamera = (sentence: ISentence): IPerform => {
       cameraPreview.activeToken = token;
       if (plan.hasDepth) {
         cameraPreview.depthMove = duration ? { plan, epoch } : null;
-        stage?.requestCameraDepthRender();
+        stage?.updateTickerStatus();
+        stage?.requestRender();
       }
       for (const track of plan.tracks) {
         const key = `camera:${token}:${track.target}`;
@@ -148,7 +149,6 @@ export const setCamera = (sentence: ISentence): IPerform => {
               track.frames = freshTrack.frames;
               track.frames[0] = { ...cameraClone(track.start), duration: 0 };
               const latest = cameraGeometry(track.frames[track.frames.length - 1]);
-              if (track.rotates) latest.rotation ??= 0;
               track.last = latest;
               const entry = plan.pack.entries.find((item) => item.target === track.target);
               if (entry) {

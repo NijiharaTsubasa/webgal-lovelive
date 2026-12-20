@@ -1,4 +1,4 @@
-import { prepareJsonCommandSceneText } from './jsonCommandScript';
+import { prepareCameraSceneText, prepareLightingSceneText } from './jsonCommandScript';
 
 /**
  * Preprocessor for scene text.
@@ -11,7 +11,7 @@ import { prepareJsonCommandSceneText } from './jsonCommandScript';
  * @returns The processed scene text
  */
 export function sceneTextPreProcess(sceneText: string): string {
-  let lines = prepareJsonCommandSceneText(sceneText).split('\n');
+  let lines = prepareLightingSceneText(prepareCameraSceneText(sceneText)).split('\n');
 
   lines = sceneTextPreProcessPassOne(lines);
   lines = sceneTextPreProcessPassTwo(lines);

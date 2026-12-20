@@ -15,7 +15,7 @@ export interface HermesLightingRuntime {
   clearPreview(): void;
   resetForReplay(): void;
   refresh(force?: boolean): void;
-  needsAnimation(): boolean;
+  needsTicker(stage: WebgalCore['gameplay']['pixiStage']): boolean;
   dispose(): void;
 }
 

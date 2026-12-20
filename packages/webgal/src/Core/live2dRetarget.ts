@@ -190,20 +190,19 @@ function retargetExpression(expression: TaggedExpression, target: ParameterRange
   return { data: { ...original, Parameters: parameters }, active, keptActive, removed, partial: keptActive < active };
 }
 
-export function installLive2DRetarget(model: Cubism4InternalModel) {
-  // Vary the ranges by target instance. A shared motion file can be loaded for several rigs.
-  const target = () => {
-    const { ids, minimumValues, maximumValues, defaultValues } = model.coreModel.getModel().parameters;
-    return ids.map((id, index) => ({
-      id, min: minimumValues[index], max: maximumValues[index], def: defaultValues[index],
-    }));
-  };
+export function installLive2DRetarget(model: Cubism4InternalModel & { __bftFigureCompat?: boolean }) {
+  if (model.__bftFigureCompat) return;
+  const { ids, minimumValues, maximumValues, defaultValues } = model.coreModel.getModel().parameters;
+  const target = ids.map((id, index) => ({
+    id, min: minimumValues[index], max: maximumValues[index], def: defaultValues[index],
+  }));
+  model.__bftFigureCompat = true;
   const manager = model.motionManager;
   const createMotion = manager.createMotion;
   manager.createMotion = function (data, ...args) {
     const tagged = data as TaggedMotion;
     if (tagged?._BeifengCompat?.version !== 1) return createMotion.call(this, data, ...args);
-    const result = retargetMotion(tagged, target());
+    const result = retargetMotion(tagged, target);
     if (!result) throw new Error('该动作在当前模型上没有可用参数');
     return createMotion.call(this, result.data, ...args);
   };
@@ -213,7 +212,7 @@ export function installLive2DRetarget(model: Cubism4InternalModel) {
     expressions.createExpression = function (data, ...args) {
       const tagged = data as TaggedExpression;
       if (tagged?._BeifengCompat?.version !== 1) return createExpression.call(this, data, ...args);
-      const result = retargetExpression(tagged, target());
+      const result = retargetExpression(tagged, target);
       if (!result) throw new Error('该表情在当前模型上没有可用参数');
       return createExpression.call(this, result.data, ...args);
     };

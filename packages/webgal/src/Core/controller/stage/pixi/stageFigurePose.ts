@@ -42,8 +42,8 @@ function indexParts(inner: CubismInternalModel, rig: Rig) {
 export class Live2DPose {
   private readonly byId = new Map<string, number>();
   private readonly groups: Map<string, number[]>;
-  private readonly buffers = new Map<number, Float32Array>();
-  private readonly moved = new Set<number>();
+  private buffers?: Map<number, Float32Array>;
+  private moved?: Map<number, Float32Array>;
   public readonly data;
   public state?: FigurePose | null;
   public mix = 1;
@@ -100,10 +100,12 @@ export class Live2DPose {
       for (const i of indices) {
         const v = rig.points(i);
         // Parent and child offsets can target the same mesh. Save its original vertices only once.
+        this.moved ??= new Map();
+        this.buffers ??= new Map();
         if (!this.moved.has(i)) {
           if (!this.buffers.has(i)) this.buffers.set(i, new Float32Array(v.length));
           this.buffers.get(i)!.set(v);
-          this.moved.add(i);
+          this.moved.set(i, this.buffers.get(i)!);
         }
         for (let j = 0; j < v.length; j += 2) {
           const u = pin && hi > lo ? Math.min(1, (rig.old ? v[j + 1] - lo : hi - v[j + 1]) / (hi - lo) * 1.3) : 1;
@@ -116,7 +118,8 @@ export class Live2DPose {
   }
 
   public restore() {
-    for (const i of this.moved) this.rig.points(i).set(this.buffers.get(i)!);
+    if (!this.moved) return;
+    for (const [i, original] of this.moved) this.rig.points(i).set(original);
     this.moved.clear();
   }
 }

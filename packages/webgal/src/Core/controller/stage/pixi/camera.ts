@@ -88,8 +88,6 @@ export interface CameraPlan {
   hasDepth: boolean;
 }
 
-const identityPose: CameraFullPose = { zoom: 1, zoomX: 1, zoomY: 1, offsetX: 0, offsetY: 0, x: 0.5, y: 0.5 };
-
 export function cameraClone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value));
 }
@@ -360,7 +358,7 @@ export function planCamera(
     const { target, kind, source, anchor } = object;
     const base = baselines.get(target)!;
     const start = cameraGeometry(object.transform);
-    const groupPoses = config.scope === 'stage' && kind !== 'stage' ? poses.map(() => identityPose) : poses;
+    const groupPoses = config.scope === 'stage' && kind !== 'stage' ? poses.map(() => ({ zoom: 1, zoomX: 1, zoomY: 1, offsetX: 0, offsetY: 0, x: 0.5, y: 0.5 })) : poses;
     const objectPoses = groupPoses.map((pose, index) => kind === 'stage' ? pose :
       cameraObjectPose(base, anchor, pose, cameraPointAdjustment(config.points, index, target), size));
     const frames: CameraFrame[] = [{ ...cameraClone(start), duration: 0 }];

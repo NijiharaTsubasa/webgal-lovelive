@@ -160,7 +160,7 @@ function syncFigures(stageState: IStageState, skipAnimation: boolean, gltfLayout
   }
 }
 
-const pendingFigures = new Map<string, { identity: string; token: object }>();
+const pendingFigures = new Map<string, { identity: string; token: object; layoutOnly?: boolean }>();
 function syncFigureSlot(payload: ISyncFigureSlotPayload) {
   const { key, sourceUrl, position, skipAnimation } = payload;
   const pixiStage = WebGAL.gameplay.pixiStage;
@@ -173,7 +173,8 @@ function syncFigureSlot(payload: ISyncFigureSlotPayload) {
     const identity = getFigureIdentity(payload);
     if (currentFigure?.figureIdentity === identity && (!currentFigure.gltfLayoutOnly || payload.gltfLayoutOnly)
       && !hasPreparedGltfCharacter(key, sourceUrl, position, normalizeFigureBounds(payload.bounds))) return;
-    if (pendingFigures.get(key)?.identity === identity) return;
+    const pending = pendingFigures.get(key);
+    if (pending?.identity === identity && (!pending.layoutOnly || payload.gltfLayoutOnly)) return;
     pendingFigures.delete(key);
     if (currentFigure) {
       removeFig(currentFigure, softInAniKey, skipAnimation);
@@ -187,7 +188,7 @@ function syncFigureSlot(payload: ISyncFigureSlotPayload) {
         return;
       }
       const token = {};
-      pendingFigures.set(key, { identity, token });
+      pendingFigures.set(key, { identity, token, layoutOnly: payload.gltfLayoutOnly });
       void resolveFigureConfig(sourceUrl).then(resolved => {
         if (pendingFigures.get(key)?.token !== token || WebGAL.gameplay.pixiStage !== pixiStage) return;
         pendingFigures.delete(key);

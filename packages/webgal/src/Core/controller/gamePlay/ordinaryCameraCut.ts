@@ -1,7 +1,8 @@
 import axios from 'axios';
+import { getAnimateDuration } from '@/Core/Modules/animationFunctions';
 import { getEnterDuration } from '@/Core/controller/stage/pixi/syncPixiStageState';
 import { setEbg } from '@/Core/gameScripts/changeBg/setEbg';
-import { cameraGeometry, cameraSameGeometry } from 'webgal-parser/src/camera';
+import { cameraGeometry, cameraSameGeometry } from '@/Core/controller/stage/pixi/camera';
 import { DEFAULT_BG_OUT_DURATION } from '@/Core/constants';
 import { isGltfCharacterUrl } from '@/Core/Modules/gltf/gltfCharacter';
 import { Live2D, WebGAL } from '@/Core/WebGAL';
@@ -22,45 +23,67 @@ function ordinaryStillImage(url: string): boolean {
 
 type CrowdActor = { id: string; url: string; duration?: number; loading?: Promise<CutModel>; taken?: boolean };
 
+function nextOrdinaryCut(scene: IScene, index: number, previousBackground: string) {
+  const urls = new Set<string>();
+  let background = '';
+  for (let lineIndex = index; lineIndex < scene.sentenceList.length && lineIndex < index + cutLimit; lineIndex++) {
+    const line = scene.sentenceList[lineIndex];
+    if (getStringArgByKey(line, 'when') || controlCommands.includes(line.command)) return;
+    if (line.command === commandType.changeBg) {
+      const enter = getStringArgByKey(line, 'enter');
+      const duration = enter ? getAnimateDuration(enter)
+        : getNumberArgByKey(line, 'enterDuration') ?? getNumberArgByKey(line, 'duration') ?? DEFAULT_BG_OUT_DURATION;
+      if (background || !ordinaryStillImage(line.content) || duration > 1) return;
+      background = line.content;
+    }
+    if (line.command === commandType.changeFigure && ordinaryStillImage(line.content)) urls.add(line.content);
+    if (!getBooleanArgByKey(line, 'next')) break;
+  }
+  if (background && background !== previousBackground) return [background, ...urls];
+}
+
+function ordinaryStageCut(scene: IScene, index: number, limit = Infinity) {
+  const names = new Set<string>();
+  let background = '';
+  for (let lineIndex = index; lineIndex < scene.sentenceList.length && lineIndex < limit && lineIndex < index + cutLimit; lineIndex++) {
+    const line = scene.sentenceList[lineIndex];
+    if (getStringArgByKey(line, 'when') || controlCommands.includes(line.command)) return;
+    if (line.command === commandType.changeBg) {
+      if (background || !ordinaryStillImage(line.content)) return;
+      background = line.content;
+    }
+    if (line.command === commandType.changeFigure && line.content && line.content !== 'none' && !ordinaryStillImage(line.content)) return;
+    if (line.command === commandType.setAnimation && getStringArgByKey(line, 'target') === 'stage-main' && !line.content.includes('{')) {
+      names.add(line.content);
+    }
+    if (!getBooleanArgByKey(line, 'next')) break;
+  }
+  if (background && names.size) return { background, names: [...names] };
+}
+
 function ordinaryCameraGroup(scene: IScene, index: number, limit = Infinity) {
   const names = new Set<string>();
   const figures = new Map<string, CrowdActor>();
-  const images = new Set<string>();
   let hasStageMove = false;
   let hasHardBackground = false;
-  let hardBackground = '';
-  let stageCutBackground = '';
-  let stillCut = true;
-  let stageCut = true;
   for (let lineIndex = index; lineIndex < scene.sentenceList.length && lineIndex < limit && lineIndex < index + cutLimit; lineIndex++) {
     const line = scene.sentenceList[lineIndex];
     if (getStringArgByKey(line, 'when') || controlCommands.includes(line.command)) return;
     if (line.command === commandType.setAnimation && getStringArgByKey(line, 'target') === 'stage-main' && !line.content.includes('{')) {
       names.add(line.content);
     }
-    if (line.command === commandType.changeBg) {
-      const enter = getStringArgByKey(line, 'enter');
-      const duration = enter ? WebGAL.animationManager.getAnimations().find((item) => item.name === enter)?.effects
-        .reduce((total, frame) => total + frame.duration, 0) ?? 0
-        : getNumberArgByKey(line, 'enterDuration') ?? getNumberArgByKey(line, 'duration') ?? DEFAULT_BG_OUT_DURATION;
-      if (!ordinaryStillImage(line.content) || hardBackground || duration > 1) stillCut = false;
-      else hardBackground = line.content;
-      if (ordinaryStillImage(line.content) && !enter && duration <= 1) hasHardBackground = true;
-      if (stageCutBackground || !ordinaryStillImage(line.content)) stageCut = false;
-      else stageCutBackground = line.content;
-    }
+    if (line.command === commandType.changeBg && ordinaryStillImage(line.content) && !getStringArgByKey(line, 'enter') &&
+        (getNumberArgByKey(line, 'enterDuration') ?? getNumberArgByKey(line, 'duration') ?? DEFAULT_BG_OUT_DURATION) <= 1) hasHardBackground = true;
     if (line.command === commandType.setCamera) {
       if (/"scope"\s*:\s*"stage"/.test(line.content) && /"action"\s*:\s*"move"/.test(line.content)) hasStageMove = true;
     }
     if (line.command === commandType.changeFigure) {
       const id = getStringArgByKey(line, 'id') || 'fig-' + (getFigurePositionFromArgs(line) || 'center');
       const url = line.content;
-      if (ordinaryStillImage(url)) images.add(url);
-      else if (url && url !== 'none') stageCut = false;
       if (url.endsWith('.json') && !url.includes('{') && !id.includes('{') && !isGltfCharacterUrl(url) &&
           !getStringArgByKey(line, 'bounds') && !getBooleanArgByKey(line, 'clear')) {
         figures.set(id, { id, url, duration: getNumberArgByKey(line, 'enterDuration') ?? undefined });
-      } else figures.delete(id);
+      } else if (url || getBooleanArgByKey(line, 'clear')) figures.delete(id);
     }
     if (!getBooleanArgByKey(line, 'next')) break;
   }
@@ -68,18 +91,11 @@ function ordinaryCameraGroup(scene: IScene, index: number, limit = Infinity) {
     names: [...names],
     figures: [...figures.values()],
     preload: hasStageMove || (hasHardBackground && names.size > 0),
-    background: stillCut ? hardBackground : '',
-    incoming: stageCut && names.size ? stageCutBackground : '',
-    images: [...images],
   };
 }
 
-let animationTable: Promise<Set<string>> | undefined;
+let animationTable: Promise<Set<string>>;
 const animationLoads = new Map<string, Promise<void>>();
-
-function loadAnimationTable() {
-  return animationTable ??= axios.get<string[]>('./game/animation/animationTable.json').then(({ data }) => new Set(data));
-}
 
 function loadCutAnimation(name: string) {
   let request = animationLoads.get(name);
@@ -93,7 +109,8 @@ function loadCutAnimation(name: string) {
 }
 
 export async function initializeUserAnimations() {
-  const names = [...await loadAnimationTable()];
+  animationTable = axios.get<string[]>('./game/animation/animationTable.json').then(({ data }) => new Set(data));
+  const names = [...await animationTable];
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(8, names.length) }, async () => {
     while (next < names.length) await loadCutAnimation(names[next++]);
@@ -102,7 +119,7 @@ export async function initializeUserAnimations() {
 
 function prepareCutAnimations(group: ReturnType<typeof ordinaryCameraGroup>) {
   if (!group || group.names.every((name) => WebGAL.animationManager.getAnimations().some((item) => item.name === name))) return;
-  return loadAnimationTable().then((table) => Promise.all(group.names.filter((name) => table.has(name)).map(loadCutAnimation)));
+  return animationTable.then((table) => Promise.all(group.names.filter((name) => table.has(name)).map(loadCutAnimation)));
 }
 
 export function prepareOrdinaryCameraAnimations(scene: IScene, index: number, limit = Infinity) {
@@ -283,12 +300,13 @@ export async function advanceOrdinaryCameraCut(advance: () => void | Promise<voi
   if (pendingCut) return;
   const scene = data.currentScene;
   const index = data.currentSentenceId;
+  const cut = ordinaryStageCut(scene, index);
   const group = ordinaryCameraGroup(scene, index);
   const animationReady = prepareCutAnimations(group);
   const crowd = prepareCrowdEntry(stage, scene, index, group, true);
   const previous = WebGAL.stageManager.getViewStageState().bgName;
-  const urls = group?.background && group.background !== previous ? [group.background, ...group.images] : undefined;
-  const incoming = group?.incoming && group.incoming !== previous ? group.incoming : '';
+  const urls = nextOrdinaryCut(scene, index, previous);
+  const incoming = cut?.background && cut.background !== previous ? cut.background : '';
   const advanceAndPrepare = async () => {
     const before = stage.figureObjects.slice();
     await advance();
@@ -306,7 +324,7 @@ export async function advanceOrdinaryCameraCut(advance: () => void | Promise<voi
       renderer.on('postrender', drawn);
     }
     const next = ordinaryCameraGroup(data.currentScene, data.currentSentenceId);
-    void prepareCutAnimations(next)?.catch((error) => console.error(error));
+    void prepareCutAnimations(next);
     prepareCrowdEntry(stage, data.currentScene, data.currentSentenceId, next);
   };
   if (!urls && !animationReady && !incoming && !crowd) return advanceAndPrepare();
@@ -323,11 +341,19 @@ export async function advanceOrdinaryCameraCut(advance: () => void | Promise<voi
   };
   const missing = (urls ?? [incoming]).filter((url) => url && !stage.assetLoader.resources[url]?.texture);
   if (!missing.length && !animationReady && (!crowd || crowd.ready)) return commit();
-  let pending!: { finish: () => void };
   await new Promise<void>((resolve) => {
-    const finish = () => { clearTimeout(timeout); resolve(); };
-    pending = { finish };
-    pendingCut = pending;
+    const finish = () => {
+      if (pendingCut !== pending) return resolve();
+      clearTimeout(timeout);
+      pendingCut = undefined;
+      if (data.currentScene === scene && data.currentSentenceId === index && !WebGAL.sceneManager.lockSceneWrite &&
+          !webgalStore.getState().GUI.showTitle) resolve(commit());
+      else {
+        if (crowdEntry === crowd) discardCrowdEntry();
+        resolve();
+      }
+    };
+    const pending = pendingCut = { finish };
     const timeout = setTimeout(finish, 5000);
     void Promise.all([animationReady, crowd?.pending, ...missing.map((url) => new Promise<void>((loaded) => stage.loadAsset(url, loaded)))])
       .then(async () => {
@@ -341,9 +367,4 @@ export async function advanceOrdinaryCameraCut(advance: () => void | Promise<voi
         await prepare.upload();
       }).then(finish, finish);
   });
-  if (pendingCut !== pending) return;
-  pendingCut = undefined;
-  if (data.currentScene === scene && data.currentSentenceId === index && !WebGAL.sceneManager.lockSceneWrite &&
-      !webgalStore.getState().GUI.showTitle) await commit();
-  else if (crowdEntry === crowd) discardCrowdEntry();
 }

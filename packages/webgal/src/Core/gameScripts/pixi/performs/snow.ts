@@ -203,7 +203,6 @@ const pixiSnow = (
         },
         tickerKey,
       );
-      if (options?.preview) pixiStage.requestLightingRender();
     };
 
     if (baseTexture.valid) {
@@ -224,10 +223,6 @@ const pixiSnow = (
   return {
     container,
     tickerKey,
-    dispose: () => {
-      for (const texture of snowflakeTextures) texture.destroy(false);
-      snowflakeTextures.length = 0;
-    },
   };
 };
 

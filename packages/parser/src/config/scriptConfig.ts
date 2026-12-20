@@ -34,10 +34,6 @@ export const SCRIPT_CONFIG = [
   { scriptString: 'setTempAnimation', scriptType: commandType.setTempAnimation },
   // comment?
   { scriptString: 'setTransform', scriptType: commandType.setTransform },
-  { scriptString: 'setLighting', scriptType: commandType.setLighting },
-  { scriptString: 'setCamera', scriptType: commandType.setCamera },
-  { scriptString: 'setHandheld', scriptType: commandType.setHandheld },
-  { scriptString: 'setWind', scriptType: commandType.setWind },
   { scriptString: 'setTransition', scriptType: commandType.setTransition },
   { scriptString: 'getUserInput', scriptType: commandType.getUserInput },
   { scriptString: 'applyStyle', scriptType: commandType.applyStyle },

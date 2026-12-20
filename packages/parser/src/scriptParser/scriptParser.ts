@@ -11,7 +11,7 @@ import { contentParser } from './contentParser';
 import { assetsScanner } from './assetsScanner';
 import { subSceneScanner } from './subSceneScanner';
 import { ConfigMap } from '../config/scriptConfig';
-import { parseJsonCommandSentence } from '../jsonCommandScript';
+import { bfxParse, parseSetCameraSentence, parseSetLightingSentence } from '../jsonCommandScript';
 
 /**
  * 语句解析器
@@ -27,8 +27,11 @@ export const scriptParser = (
   SCRIPT_CONFIG_MAP: ConfigMap,
   lineNumber = 0,
 ): ISentence => {
-  const jsonCommand = parseJsonCommandSentence(sentenceRaw, assetSetter, lineNumber);
-  if (jsonCommand) return jsonCommand;
+  if (/^\s*(setHandheld|setWind)\s*:/.test(sentenceRaw)) return bfxParse(sentenceRaw, { assetSetter, lineNumber });
+  if (/^\s*setCamera\s*:/.test(sentenceRaw)) return parseSetCameraSentence(sentenceRaw, { assetSetter, lineNumber })!;
+  if (/^\s*setLighting\s*:/.test(sentenceRaw)) {
+    return parseSetLightingSentence(sentenceRaw, { commandId: commandType.setLighting, assetSetter, lineNumber })!;
+  }
   let command: commandType; // 默认为对话
   let content: string; // 语句内容
   let subScene: Array<string>; // 语句携带的子场景（可能没有）

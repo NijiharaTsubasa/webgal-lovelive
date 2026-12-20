@@ -46,11 +46,6 @@ export function startLive2dColor(previous: Live2dColor | undefined, to: string |
   return from === to && (!to || coverage === 1) ? to : { from, coverage, to, duration, start: now, session: performance.timeOrigin };
 }
 
-export function hasLive2dPaletteAnimation(meta: PaletteMetadata | undefined, now: number): boolean {
-  const isAnimating = (value?: Live2dColor) => !!value && typeof value === 'object' && colorProgress(value, now) < 1;
-  return isAnimating(meta?.hairColor) || isAnimating(meta?.irisColor);
-}
-
 type ColorSample = {
   color: string | null;
   previous?: Pick<Live2dColorFade, 'from' | 'coverage'>;
@@ -73,24 +68,29 @@ interface PaletteCache {
 }
 
 interface ModelPalette {
-  findMeshes: () => PaletteMesh[];
+  dispose?: () => void;
   meshes?: PaletteMesh[];
   colors?: Record<PaletteChannel, ColorSample>;
   cache?: PaletteCache;
   fade?: PaletteFadeSample;
 }
 
-const palettes = new WeakMap<object, ModelPalette>();
+type PaletteModel = InternalModel & { bfxPalette?: ModelPalette };
 
 export function refreshLive2dPalette(sprite: unknown, meta: PaletteMetadata | undefined, now: number) {
   if (!sprite || typeof sprite !== 'object') return;
-  const state = palettes.get(sprite);
+  const inner = (sprite as { internalModel?: PaletteModel }).internalModel;
+  const state = inner?.bfxPalette;
   if (!state || (!state.colors && !meta?.hairColor && !meta?.irisColor)) return;
   const hairColor = sampleColor(meta?.hairColor, now);
   const irisColor = sampleColor(meta?.irisColor, now);
   state.colors = hairColor.color || hairColor.previous || irisColor.color || irisColor.previous ? { hairColor, irisColor } : undefined;
-  // Classify before either the stage or lighting pass advances the native pose.
-  if (state.colors) state.meshes ??= state.findMeshes();
+  if (!state.colors) {
+    state.dispose?.();
+    return;
+  }
+  if (!state.dispose) bindPalette(sprite as Live2DModel, inner as Cubism2InternalModel | Cubism4InternalModel, state);
+  for (const dye of state.cache?.gradients ?? []) dye.band = dye.rightBand = undefined;
 }
 
 function destroyAtlases(state: ModelPalette) {
@@ -105,8 +105,7 @@ function tintAtlas(original: BaseTexture, kind: PaletteMesh['kind'], color: stri
   const canvas = document.createElement('canvas');
   canvas.width = original.realWidth;
   canvas.height = original.realHeight;
-  const context = canvas.getContext('2d');
-  if (!context) return undefined;
+  const context = canvas.getContext('2d')!;
   context.fillStyle = color;
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.globalCompositeOperation = 'hard-light';
@@ -120,8 +119,7 @@ function tintAtlas(original: BaseTexture, kind: PaletteMesh['kind'], color: stri
     const mixed = document.createElement('canvas');
     mixed.width = canvas.width;
     mixed.height = canvas.height;
-    const paint = mixed.getContext('2d');
-    if (!paint) return undefined;
+    const paint = mixed.getContext('2d')!;
     paint.globalAlpha = 1 - coverage;
     paint.drawImage(source, 0, 0);
     paint.globalCompositeOperation = 'lighter';
@@ -139,8 +137,10 @@ function prepareAtlases(state: ModelPalette, sprite: Live2DModel, renderer: Rend
     destroyAtlases(state);
     return;
   }
+  state.meshes ??= paletteMeshes(model as Cubism2InternalModel | Cubism4InternalModel, sprite);
   const { hairColor, irisColor } = colors;
-  const key = JSON.stringify([hairColor.color, irisColor.color, hairColor.previous, irisColor.previous]);
+  const key = [hairColor.color, irisColor.color, ...[hairColor, irisColor].map(({ previous }) =>
+    previous ? (previous.from || 'original') + ':' + previous.coverage : '')].join('|');
   const context = renderer.CONTEXT_UID;
   // Cubism 4 can replace UV views when a second model expands its WASM heap.
   const core = (model as Cubism4InternalModel | Cubism2InternalModel).coreModel;
@@ -173,7 +173,7 @@ function prepareAtlases(state: ModelPalette, sprite: Live2DModel, renderer: Rend
       renderer.texture.bind(atlas, 0);
       atlas.touched = renderer.textureGC.count;
     }
-    return atlas._glTextures[context]?.texture;
+    return atlas._glTextures[context].texture;
   };
   const inner = model as (Cubism2InternalModel | Cubism4InternalModel) & { bfxPartIndex?: number };
   const meshes = state.meshes ?? [];
@@ -183,27 +183,30 @@ function prepareAtlases(state: ModelPalette, sprite: Live2DModel, renderer: Rend
     const row = value.slice(value.indexOf('@') + 1).split('~').find(v => v.startsWith(prefix));
     return new Set(row ? row.slice(prefix.length).split('.').map(Number) : []);
   };
-  for (const channel of ['hairColor', 'irisColor'] as const) {
+  const region = regionOf(hairColor.color);
+  const fromRegion = regionOf(hairColor.previous?.from);
+  const dyes = {
+    hairColor: fixedGradient(hairColor.color, region),
+    irisColor: fixedGradient(irisColor.color, null),
+  };
+  const oldDyes = {
+    hairColor: fixedGradient(hairColor.previous?.from ?? null, fromRegion),
+    irisColor: fixedGradient(irisColor.previous?.from ?? null, null),
+  };
+  for (const dye of [...Object.values(dyes), ...Object.values(oldDyes)]) if (dye) cache.gradients.push(dye);
+  for (const mesh of meshes) {
+    const channel = mesh.kind === 'iris' ? 'irisColor' : 'hairColor';
     const { color, previous } = colors[channel];
-    const region = channel === 'hairColor' ? regionOf(color) : null;
-    const fromRegion = channel === 'hairColor' ? regionOf(previous?.from) : null;
-    const current = fixedGradient(color, region);
-    const old = fixedGradient(previous?.from ?? null, fromRegion);
-    if (current) cache.gradients.push(current);
-    if (old) cache.gradients.push(old);
-    for (const mesh of meshes) {
-      if ((mesh.kind === 'iris') !== (channel === 'irisColor')) continue;
-      const omit = region && !region.has(mesh.i);
-      const omitFrom = fromRegion && !fromRegion.has(mesh.i);
-      if (omit && (!previous || omitFrom || !previous.from)) continue;
-      const tint = !omit && texture(mesh, color);
-      if (tint) cache.current.set(mesh.uv, tint);
-      if (previous || current) cache.samples.set(mesh.uv, {
-        channel,
-        tint: previous && !omitFrom ? texture(mesh, previous.from, previous.coverage) : undefined,
-        gradient: { inner, meshes, mesh, current: omit ? undefined : current, previous: omitFrom ? undefined : old },
-      });
-    }
+    const omit = channel === 'hairColor' && region && !region.has(mesh.i);
+    const omitFrom = channel === 'hairColor' && fromRegion && !fromRegion.has(mesh.i);
+    const tint = !omit && texture(mesh, color);
+    if (tint) cache.current.set(mesh.uv, tint);
+    if (omit && (!previous || omitFrom || !previous.from)) continue;
+    if (previous || dyes[channel]) cache.samples.set(mesh.uv, {
+      channel,
+      tint: previous && !omitFrom ? texture(mesh, previous.from, previous.coverage) : undefined,
+      gradient: { inner, meshes, mesh, current: omit ? undefined : dyes[channel], previous: omitFrom ? undefined : oldDyes[channel] },
+    });
   }
 }
 
@@ -234,9 +237,20 @@ type LegacyDraw = Cubism2InternalModel['coreModel']['drawParamWebGL'] & {
     alpha: number, blend: number, context: unknown): void;
 };
 
-export async function prepareLive2dPaletteModel(sprite: Live2DModel, internal: InternalModel) {
-  if (palettes.has(sprite) || !('coreModel' in internal) || typeof internal.coreModel !== 'object' || !internal.coreModel) return;
-  let state: ModelPalette;
+// Cubism shares the compiled program across models, including the first uncolored draw.
+export function prepareLive2dPaletteModel(internal: PaletteModel) {
+  if (internal.bfxPalette) return;
+  const state: ModelPalette = {};
+  internal.bfxPalette = state;
+  const draw = internal.draw;
+  internal.draw = function (gl) {
+    const fade = state.cache?.samples.size ? () => state.fade : undefined;
+    drawWithPaletteShader(gl, () => draw.call(this, gl), fade);
+  };
+}
+
+function bindPalette(sprite: Live2DModel, internal: Cubism2InternalModel | Cubism4InternalModel, state: ModelPalette) {
+  let restoreMesh: () => void;
   if ('drawParamWebGL' in internal.coreModel) {
     const model = internal as Cubism2InternalModel;
     const drawer = model.coreModel.drawParamWebGL as LegacyDraw;
@@ -245,44 +259,46 @@ export async function prepareLive2dPaletteModel(sprite: Live2DModel, internal: I
       if (!state.cache || this.clipBufPre_clipContextMask) return drawMesh.apply(this, args);
       return drawPaletteMesh(state, this.textures, args[0], args[4], () => drawMesh.apply(this, args));
     };
-    state = { findMeshes: () => paletteMeshes(model, sprite) };
+    restoreMesh = () => { drawer._$Uo = drawMesh; };
   } else if ('renderer' in internal) {
     const model = internal as Cubism4InternalModel;
-    const displayInfo = model.settings.json.FileReferences.DisplayInfo;
-    if (displayInfo) {
-      const { Live2DLoader } = await import('pixi-live2d-display-webgal');
-      const info = await Live2DLoader.load<{ Parameters?: Array<{ Id: string; Name: string }>; Parts?: Array<{ Id: string; Name: string }> }>(
-        { settings: model.settings, url: displayInfo, type: 'json', target: sprite },
-      ).catch(() => null);
-      Object.assign(model.settings, { bfxParameters: info?.Parameters, bfxParts: info?.Parts });
-    }
     const drawMesh = model.renderer.drawMesh;
     model.renderer.drawMesh = function (...args) {
       if (!state.cache || this.getClippingContextBufferForMask()) return drawMesh.apply(this, args);
       return drawPaletteMesh(state, this.getBindedTextures(), args[0], args[5], () => drawMesh.apply(this, args));
     };
-    state = { findMeshes: () => paletteMeshes(model, sprite) };
+    restoreMesh = () => { model.renderer.drawMesh = drawMesh; };
   } else {
     return;
   }
-  palettes.set(sprite, state);
-  const events = internal as InternalModel & { once(event: 'destroy', listener: () => void): void };
-  events.once('destroy', () => destroyAtlases(state));
-  let renderer: Renderer | undefined;
+  // The SDK binds the first valid texture after updating its GL context, before advancing the model.
   const render = sprite._render;
-  sprite._render = function (currentRenderer) {
-    renderer = currentRenderer;
+  const bind = internal.bindTexture;
+  let renderer: Renderer | undefined;
+  internal.bindTexture = function (index, texture) {
+    if (renderer) {
+      const current = renderer;
+      renderer = undefined;
+      prepareAtlases(state, sprite, current, internal);
+    }
+    bind.call(this, index, texture);
+  };
+  sprite._render = function (current) {
+    renderer = current;
     try {
-      render.call(this, currentRenderer);
+      render.call(this, current);
     } finally {
       renderer = undefined;
     }
   };
-  const draw = internal.draw;
-  internal.draw = function (gl) {
-    if (renderer) prepareAtlases(state, sprite, renderer, internal);
-    for (const dye of state.cache?.gradients ?? []) dye.band = dye.rightBand = undefined;
-    const fade = state.cache?.samples.size ? () => state.fade : undefined;
-    drawWithPaletteShader(gl, () => draw.call(this, gl), fade);
+  const dispose = () => {
+    restoreMesh();
+    internal.bindTexture = bind;
+    sprite._render = render;
+    sprite.off('destroy', dispose);
+    state.dispose = undefined;
+    destroyAtlases(state);
   };
+  state.dispose = dispose;
+  sprite.once('destroy', dispose);
 }
