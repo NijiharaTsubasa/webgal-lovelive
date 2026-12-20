@@ -48,6 +48,7 @@ export class Live2DCore {
   public Live2DModel: any;
   public SoundManager: any;
   public Config: any;
+  public reserveCoreMemory?: (size: number) => void;
 
   public positioningType: PositioningType = 'M_3_1_0';
 
@@ -64,6 +65,18 @@ export class Live2DCore {
     }
   }
 
+  // 配置以 MiB 为单位，Cubism Core 接收字节数。
+  private _cubismMemoryReservedSize = 32;
+  public get CubismMemoryReservedSize() {
+    return this._cubismMemoryReservedSize;
+  }
+  public set CubismMemoryReservedSize(size: number) {
+    this._cubismMemoryReservedSize = size;
+    if (this.isAvailable && this.reserveCoreMemory) {
+      this.reserveCoreMemory(this.CubismMemoryReservedSize * 1024 * 1024);
+    }
+  }
+
   public constructor() {
     this.initLive2D();
   }
@@ -77,7 +90,7 @@ export class Live2DCore {
           console.warn('live2d plugin load failed');
           return;
         }
-        const { Cubism2InternalModel, Cubism4InternalModel, Cubism4ModelSettings, Live2DFactory, Live2DLoader, Live2DModel, SoundManager, config } =
+        const { Cubism2InternalModel, Cubism4InternalModel, Cubism4ModelSettings, Live2DFactory, Live2DLoader, Live2DModel, SoundManager, config, reserveCoreMemory } =
           await import('pixi-live2d-display-webgal');
         installWindPhysicsLabels(Live2DFactory);
         Live2DLoader.middlewares.unshift(async (context, next) => {
@@ -169,8 +182,12 @@ export class Live2DCore {
         this.SoundManager = SoundManager;
         this.Config = config;
         this.isAvailable = true;
+        this.reserveCoreMemory = reserveCoreMemory;
         console.log('Live2D plugin load success');
         this.initConfig();
+        if (this.reserveCoreMemory) {
+          this.reserveCoreMemory(this.CubismMemoryReservedSize * 1024 * 1024);
+        }
       })
       .catch((error) => {
         this.isAvailable = false;

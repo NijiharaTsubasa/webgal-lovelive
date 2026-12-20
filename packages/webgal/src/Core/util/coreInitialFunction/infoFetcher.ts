@@ -68,6 +68,11 @@ export const infoFetcher = (url: string): Promise<IGameVar> => {
             WebGAL.steam.initialize(appId);
           }
 
+          if (command === 'Cubism_Memory_Reserved_Size_MB') {
+            if (typeof res === 'number') {
+              Live2D.CubismMemoryReservedSize = res;
+            }
+          }
           if (command === 'Positioning_Type') {
             switch (res) {
               case 'W_4_5_12':
