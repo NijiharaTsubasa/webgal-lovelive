@@ -1,10 +1,10 @@
-import type { Speech } from './speakers';
+import { WebGAL } from '@/Core/WebGAL';
+import type { IFigureAssociatedAnimation } from '@/Core/Modules/stage/stageInterface';
 
 interface IAudioContextWrapper {
   audioContext: AudioContext | null;
   source: MediaElementAudioSourceNode | null;
   analyser: AnalyserNode | undefined;
-  dataArray: Uint8Array | undefined;
   audioLevelInterval: ReturnType<typeof setInterval> | undefined;
   blinkTimerID: ReturnType<typeof setTimeout>;
   maxAudioLevel: number;
@@ -16,7 +16,6 @@ export const audioContextWrapper: IAudioContextWrapper = {
   audioContext: null,
   source: null,
   analyser: undefined,
-  dataArray: undefined,
   audioLevelInterval: undefined,
   blinkTimerID: setTimeout(() => {}, 0), // dummy timeout
   maxAudioLevel: 0,
@@ -57,15 +56,21 @@ export const updateMaxAudioLevel = (audioLevel: number) => {
   audioContextWrapper.maxAudioLevel = Math.max(audioLevel, audioContextWrapper.maxAudioLevel * 0.985, 15);
 };
 
-export const performBlinkAnimation = (speech: Speech, animationEndTime: number) => {
+export const performBlinkAnimation = (
+  key: string,
+  animationItem: IFigureAssociatedAnimation,
+  position: string,
+  animationEndTime: number,
+  isCurrent: () => boolean,
+) => {
   let isBlinking = false;
 
   function blink() {
-    if (isBlinking || (animationEndTime && Date.now() > animationEndTime)) return;
+    if (isBlinking || !isCurrent() || Date.now() > animationEndTime) return;
     isBlinking = true;
-    speech.blink('closed');
+    WebGAL.gameplay.pixiStage?.performBlinkAnimation(key, animationItem, 'closed', position);
     audioContextWrapper.blinkTimerID = setTimeout(() => {
-      speech.blink('open');
+      if (isCurrent()) WebGAL.gameplay.pixiStage?.performBlinkAnimation(key, animationItem, 'open', position);
       isBlinking = false;
       const nextBlinkTime = Math.random() * 300 + 3500;
       audioContextWrapper.blinkTimerID = setTimeout(blink, nextBlinkTime);
@@ -93,7 +98,13 @@ export const getAudioLevel = (
 // Below this level the vocal is treated as silence
 const NOISE_GATE = 4;
 
-export const performMouthAnimation = (speech: Speech, audioLevel: number) => {
+export const performMouthAnimation = (
+  key: string,
+  audioLevel: number,
+  animationItem: IFigureAssociatedAnimation,
+  position: string,
+  live2dLead?: boolean,
+) => {
   // Normalize with the dynamic peak (AGC) so quiet and loud voices both animate well.
   // Silence is gated so the mouth stays closed.
   const maxLevel = Math.max(audioContextWrapper.maxAudioLevel, 1);
@@ -101,7 +112,7 @@ export const performMouthAnimation = (speech: Speech, audioLevel: number) => {
 
   // One-pole envelope: fast attack when opening, slower release when closing.
   const ATTACK = 0.55;
-  const RELEASE = 0.3;
+  const RELEASE = live2dLead ? (normalizedRaw === 0 ? 0.9 : 0.48) : 0.3;
   const alpha = normalizedRaw > audioContextWrapper.smoothedMouthValue ? ATTACK : RELEASE;
   audioContextWrapper.smoothedMouthValue += (normalizedRaw - audioContextWrapper.smoothedMouthValue) * alpha;
   const mouthValue = audioContextWrapper.smoothedMouthValue;
@@ -117,5 +128,7 @@ export const performMouthAnimation = (speech: Speech, audioLevel: number) => {
   } else {
     mouthState = 'closed';
   }
-  speech.mouth(mouthAudioLevel, mouthState);
+  const stage = WebGAL.gameplay.pixiStage;
+  stage?.setModelMouthY(key, mouthAudioLevel);
+  stage?.performMouthSyncAnimation(key, animationItem, mouthState, position);
 };

@@ -18,6 +18,7 @@ import { logger } from '@/Core/util/logger';
 import { v4 as uuid } from 'uuid';
 import { cloneDeep, isEqual } from 'lodash';
 import * as PIXI from 'pixi.js';
+import type { Cubism2InternalModel, Cubism4InternalModel, InternalModel } from 'pixi-live2d-display-webgal';
 import { INSTALLED } from 'pixi.js';
 import { GifResource } from './GifResource';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
@@ -100,6 +101,11 @@ interface SetContainerInitialPositionOptions {
   isJsonlFigure?: boolean;
 }
 
+interface SpeechTarget {
+  key: string;
+  members: string[];
+}
+
 // @ts-ignore
 window.PIXI = PIXI;
 
@@ -140,6 +146,12 @@ export default class PixiStage {
   private live2dFigureRecorder: Array<ILive2DRecord> = [];
   // 存储当前口型值，用于在motion更新后重新应用
   private currentMouthValues: Map<string, number> = new Map();
+  private boundMouthModels = new WeakSet<InternalModel>();
+  private dialogueSpeechTarget: SpeechTarget | undefined;
+  private startedDialogueSpeechTarget: SpeechTarget | undefined;
+  private vocalSpeechTarget: SpeechTarget | undefined;
+  // Offline envelopes can outlast the dialogue that selected their members.
+  private exportSpeechTargets = new Map<string, SpeechTarget>();
   // 锁定变换对象（对象可能正在执行动画，不能应用变换）
   private lockTransformTarget: Array<string> = [];
   // 手动请求渲染防抖标记
@@ -354,10 +366,27 @@ export default class PixiStage {
   // eslint-disable-next-line max-params
   public performMouthSyncAnimation(
     key: string,
-    targetAnimation: IFigureAssociatedAnimation,
+    targetAnimation: IFigureAssociatedAnimation | undefined,
     mouthState: string,
-    presetPosition: string,
+    _presetPosition: string,
   ) {
+    const members = this.speechMembers(key);
+    if (members.length !== 1 || members[0] !== key) {
+      const items = stageStateManager.getCalculationStageState().figureAssociatedAnimation;
+      for (const id of members) {
+        this.performFigureMouthSyncAnimation(id, items.find(item => item.targetId === id), mouthState);
+      }
+      return;
+    }
+    this.performFigureMouthSyncAnimation(key, targetAnimation, mouthState);
+  }
+
+  private performFigureMouthSyncAnimation(
+    key: string,
+    targetAnimation: IFigureAssociatedAnimation | undefined,
+    mouthState: string,
+  ) {
+    if (!targetAnimation) return;
     const target = this.getStageObjByKey(key);
     if (!target?.pixiContainer || target.sourceType === 'live2d' || target.sourceType === 'gltf') return;
     const currentFigure = target.pixiContainer;
@@ -369,7 +398,7 @@ export default class PixiStage {
 
     // Load mouth texture (reuse if already loaded)
     const url = mouthTextureUrls[mouthState];
-    if (!url || url.endsWith('/')) return;
+    if (!url || /[\\/]$/.test(url)) return;
     this.loadAsset(url, () => {
       const texture = this.assetLoader.resources[url]?.texture;
       const sprite = currentFigure?.children?.[0] as PIXI.Sprite;
@@ -398,7 +427,7 @@ export default class PixiStage {
 
     // Load eye texture (reuse if already loaded)
     const url = blinkTextureUrls[blinkState];
-    if (!url || url.endsWith('/')) return;
+    if (!url || /[\\/]$/.test(url)) return;
     this.loadAsset(url, () => {
       const texture = this.assetLoader.resources[url]?.texture;
       const sprite = currentFigure?.children?.[0] as PIXI.Sprite;
@@ -919,6 +948,7 @@ export default class PixiStage {
           transform: { xOffset: x, yOffset: y, xScale: xscale, yScale: yscale },
           isJsonlFigure: true,
         });
+        this.bindLive2dMouth(model.internalModel, key);
         models.push(model);
 
         // 每个模型加载完立刻设置 PARAM_IMPORT
@@ -1158,15 +1188,7 @@ export default class PixiStage {
                 },
               });
 
-              // 监听模型更新事件，确保口型参数不被motion覆盖
-              // @ts-ignore
-              model.internalModel.on('beforeModelUpdate', () => {
-                // 获取当前的口型值并重新应用
-                const currentMouthValue = instance.getCurrentMouthValue(key);
-                if (currentMouthValue !== null) {
-                  instance.setModelMouthY(key, currentMouthValue);
-                }
-              });
+              instance.bindLive2dMouth(model.internalModel, key);
 
               model.visible = false; // 先隐藏，等全部模型加载完再显示
               models.push(model);
@@ -1354,15 +1376,7 @@ export default class PixiStage {
               // lip-sync is still a problem and you can not.
               Live2D.SoundManager.volume = 0; // @ts-ignore
 
-              // 监听模型更新事件，确保口型参数不被motion覆盖
-              // @ts-ignore
-              model.internalModel.on('beforeModelUpdate', () => {
-                // 获取当前的口型值并重新应用
-                const currentMouthValue = instance.getCurrentMouthValue(key);
-                if (currentMouthValue !== null) {
-                  instance.setModelMouthY(key, currentMouthValue);
-                }
-              });
+              instance.bindLive2dMouth(model.internalModel, key);
               instance.notifyTargetReferenceBoxChanged(key);
             });
           })();
@@ -1568,12 +1582,112 @@ export default class PixiStage {
     }
   }
 
-  public setModelMouthY(key: string, y: number) {
-    function mapToZeroOne(value: number) {
-      return value < 50 ? 0 : Math.min(1, (value - 50) / 50);
-    }
+  private splitSpeechTarget(key: string) {
+    return key.split('+').filter(Boolean);
+  }
 
-    const paramY = mapToZeroOne(y);
+  private speechMembers(key: string) {
+    if (this.dialogueSpeechTarget?.key === key) return this.dialogueSpeechTarget.members;
+    if (this.vocalSpeechTarget?.key === key) return this.vocalSpeechTarget.members;
+    return this.exportSpeechTargets.get(key)?.members ?? this.splitSpeechTarget(key);
+  }
+
+  public setDialogueSpeechTarget(key: string) {
+    const target = { key, members: this.splitSpeechTarget(key) };
+    this.dialogueSpeechTarget = target;
+    const { __exportControlledSpeech, __exportPrefixRestore } = globalThis as typeof globalThis & {
+      __exportControlledSpeech?: boolean;
+      __exportPrefixRestore?: boolean;
+    };
+    // Prefix snippets have already had their vocal arguments removed. Keep the
+    // possible targets there so expression changes can release a member before
+    // the first sample. Normal rendering already identifies voiced dialogue.
+    if (offlineExportHost && key.includes('+') && (__exportControlledSpeech || __exportPrefixRestore)) {
+      this.exportSpeechTargets.set(key, target);
+    }
+    return {
+      isCurrent: () => this.dialogueSpeechTarget === target && target.members.length > 0,
+      stop: () => this.closeSpeechMouth(key),
+      start: () => {
+        const previous = this.startedDialogueSpeechTarget;
+        this.startedDialogueSpeechTarget = target;
+        if (!previous?.key.includes('+')) return;
+        const items = stageStateManager.getCalculationStageState().figureAssociatedAnimation;
+        for (const id of previous.members) {
+          if (this.vocalSpeechTarget?.members.includes(id)) continue;
+          this.resetFigureMouthY(id);
+          this.performFigureMouthSyncAnimation(id, items.find(item => item.targetId === id), 'closed');
+        }
+      },
+    };
+  }
+
+  public releaseSpeechFigure(key: string) {
+    for (const target of new Set([
+      this.dialogueSpeechTarget, this.startedDialogueSpeechTarget, this.vocalSpeechTarget, ...this.exportSpeechTargets.values(),
+    ])) {
+      if (target) target.members = target.members.filter(member => member !== key);
+    }
+    this.resetFigureMouthY(key);
+    (globalThis as typeof globalThis & { __mygoReleaseExpressionMouth?: (key: string) => void })
+      .__mygoReleaseExpressionMouth?.(key);
+  }
+
+  public beginVocalSpeech(key: string) {
+    const members = [...this.speechMembers(key)];
+    const owner = { key, members };
+    this.vocalSpeechTarget = owner;
+    const state = stageStateManager.getViewStageState();
+    const lead = members.map(id => state.figureAssociatedAnimation.find(item => item.targetId === id)).find(Boolean);
+    if (lead && key.includes('+')) this.setModelMouthY(key, 50);
+    return {
+      lead,
+      isCurrent: () => this.vocalSpeechTarget === owner && owner.members.length > 0,
+      stop: () => {
+        if (this.vocalSpeechTarget === owner) this.stopVocalSpeech(owner);
+      },
+    };
+  }
+
+  public takeSimulatedSpeechMouth(key: string) {
+    const members = this.speechMembers(key);
+    const { __exportPrefixRestore } = globalThis as typeof globalThis & { __exportPrefixRestore?: boolean };
+    const oldEnvelope = this.exportSpeechTargets.get(key);
+    if (!__exportPrefixRestore && oldEnvelope && oldEnvelope !== this.dialogueSpeechTarget) {
+      oldEnvelope.members = [];
+    }
+    const owner = this.vocalSpeechTarget;
+    if (owner && members.some(member => owner.members.includes(member))) {
+      this.stopVocalSpeech(owner);
+    }
+    for (const target of this.exportSpeechTargets.values()) {
+      if (target.key !== key && target.members.some(member => members.includes(member))) {
+        this.closeVocalMouth(target);
+        target.members = [];
+      }
+    }
+  }
+
+  private stopVocalSpeech(owner: SpeechTarget) {
+    this.closeVocalMouth(owner);
+    this.vocalSpeechTarget = undefined;
+  }
+
+  private closeVocalMouth(owner: SpeechTarget) {
+    const items = stageStateManager.getCalculationStageState().figureAssociatedAnimation;
+    for (const id of owner.members) {
+      if (owner.key.includes('+')) this.setFigureMouthY(id, 50);
+      else this.resetFigureMouthY(id);
+      this.performFigureMouthSyncAnimation(id, items.find(item => item.targetId === id), 'closed');
+    }
+  }
+
+  public setModelMouthY(key: string, y: number) {
+    for (const id of this.speechMembers(key)) this.setFigureMouthY(id, y);
+  }
+
+  private setFigureMouthY(key: string, y: number) {
+    const paramY = Math.max(0, Math.min(1, (y - 50) / 50));
     const target = this.figureObjects.find((e) => e.key === key);
     if (target?.sourceType === 'gltf' && !target.isExiting) target.gltfRuntime?.setMouth(paramY);
     if (target && target.sourceType === 'live2d') {
@@ -1581,20 +1695,29 @@ export default class PixiStage {
       if (!container) return;
       const children = container.children;
       for (const model of children) {
-        // @ts-ignore
-        if (model?.internalModel) {
-          // @ts-ignore
-          if (model?.internalModel?.coreModel?.setParamFloat)
-            // @ts-ignore
-            model?.internalModel?.coreModel?.setParamFloat?.('PARAM_MOUTH_OPEN_Y', paramY);
-          // @ts-ignore
-          if (model?.internalModel?.coreModel?.setParameterValueById)
-            // @ts-ignore
-            model?.internalModel?.coreModel?.setParameterValueById('ParamMouthOpenY', paramY);
-        }
+        const inner = (model as PIXI.DisplayObject & { internalModel?: InternalModel }).internalModel;
+        this.writeLive2dMouth(inner, paramY);
       }
     } // 存储当前口型值
     this.currentMouthValues.set(key, y);
+  }
+
+  private writeLive2dMouth(inner: InternalModel | undefined, amount: number) {
+    const core = inner?.coreModel as Partial<
+      Pick<Cubism2InternalModel['coreModel'], 'setParamFloat'> &
+      Pick<Cubism4InternalModel['coreModel'], 'setParameterValueById'>
+    > | undefined;
+    core?.setParamFloat?.('PARAM_MOUTH_OPEN_Y', amount);
+    core?.setParameterValueById?.('ParamMouthOpenY', amount);
+  }
+
+  private bindLive2dMouth(inner: InternalModel | undefined, key: string) {
+    if (!inner || this.boundMouthModels.has(inner)) return;
+    this.boundMouthModels.add(inner);
+    inner.on('beforeModelUpdate', () => {
+      const value = this.getCurrentMouthValue(key);
+      if (value !== null) this.writeLive2dMouth(inner, Math.max(0, Math.min(1, (value - 50) / 50)));
+    });
   }
 
   /**
@@ -1612,6 +1735,18 @@ export default class PixiStage {
    * @param key character key
    */
   public resetMouthY(key: string) {
+    this.closeSpeechMouth(key);
+    const envelope = this.exportSpeechTargets.get(key);
+    if (this.dialogueSpeechTarget?.key === key && envelope && envelope !== this.dialogueSpeechTarget) return;
+    this.exportSpeechTargets.delete(key);
+  }
+
+  private closeSpeechMouth(key: string) {
+    if (key.includes('+')) this.setModelMouthY(key, 50);
+    else for (const id of this.speechMembers(key)) this.resetFigureMouthY(id);
+  }
+
+  private resetFigureMouthY(key: string) {
     // Clear the stored mouth value so beforeModelUpdate stops overriding the motion
     this.currentMouthValues.delete(key);
     const target = this.figureObjects.find((e) => e.key === key);
@@ -1621,14 +1756,8 @@ export default class PixiStage {
       if (!container) return;
       const children = container.children;
       for (const model of children) {
-        // @ts-ignore
-        if (model?.internalModel?.coreModel?.setParamFloat)
-          // @ts-ignore
-          model?.internalModel?.coreModel?.setParamFloat?.('PARAM_MOUTH_OPEN_Y', 0);
-        // @ts-ignore
-        if (model?.internalModel?.coreModel?.setParameterValueById)
-          // @ts-ignore
-          model?.internalModel?.coreModel?.setParameterValueById('ParamMouthOpenY', 0);
+        const inner = (model as PIXI.DisplayObject & { internalModel?: InternalModel }).internalModel;
+        this.writeLive2dMouth(inner, 0);
       }
     }
   }

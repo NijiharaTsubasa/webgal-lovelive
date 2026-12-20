@@ -1,7 +1,7 @@
 import { ISentence } from '@/Core/controller/scene/sceneInterface';
 import { logger } from '@/Core/util/logger';
 import { getFigurePositionFromArgs, getNumberArgByKey, getStringArgByKey } from '@/Core/util/getSentenceArg';
-import { beginSpeech, type Speech } from './speakers';
+import type PixiStage from '@/Core/controller/stage/pixi/PixiController';
 import {
   audioContextWrapper,
   ensureAudioContextReady,
@@ -28,10 +28,9 @@ export const playVocal = (sentence: ISentence) => {
 
   const pos = getFigurePositionFromArgs(sentence) || 'center';
 
-  const key = getStringArgByKey(sentence, 'figureId') ?? '';
+  const key = getStringArgByKey(sentence, 'figureId') || `fig-${pos}`;
 
-  let speech: Speech | undefined;
-  let bufferLength = 0;
+  let speech: ReturnType<PixiStage['beginVocalSpeech']> | undefined;
 
   // 先停止之前的语音
   WebGAL.gameplay.performController.unmountPerform('vocal-play', true);
@@ -65,29 +64,32 @@ export const playVocal = (sentence: ISentence) => {
     startFunction: () => {
       startTimer = setTimeout(async () => {
         if (isOver) return;
-        const currentStageState = stageStateManager.getViewStageState();
         const VocalControl = document.getElementById('currentVocal') as HTMLMediaElement | null;
         if (VocalControl === null) {
           isOver = true;
           return;
         }
         VocalControl.currentTime = 0;
-        const group = beginSpeech(key || `fig-${pos}`, currentStageState, pos, true);
-        speech = group;
-        if (group.hasAnimation) {
+        const stage = WebGAL.gameplay.pixiStage;
+        const owner = stage?.beginVocalSpeech(key);
+        speech = owner;
+        const animationItem = owner?.lead;
+        if (owner && animationItem) {
           resetMaxAudioLevel();
           const isAudioContextReady = await ensureAudioContextReady();
           if (isOver) return;
           if (isAudioContextReady && audioContextWrapper.audioContext) {
             if (!audioContextWrapper.analyser) {
               audioContextWrapper.analyser = audioContextWrapper.audioContext.createAnalyser();
-              audioContextWrapper.analyser.fftSize = 256;
               // Keep the analyser responsive; the envelope in performMouthAnimation shapes the mouth
               audioContextWrapper.analyser.smoothingTimeConstant = 0.4;
             }
 
-            bufferLength = audioContextWrapper.analyser.frequencyBinCount;
-            audioContextWrapper.dataArray = new Uint8Array(bufferLength);
+            const live2dLead = key.includes('+') && stage?.getStageObjByKey(animationItem.targetId)?.sourceType === 'live2d';
+            const analyser = audioContextWrapper.analyser;
+            analyser.fftSize = live2dLead ? 2048 : 256;
+            const pcm = live2dLead ? new Float32Array(analyser.fftSize) : undefined;
+            const bins = new Uint8Array(analyser.frequencyBinCount);
             const vocalControl = document.getElementById('currentVocal') as HTMLMediaElement;
 
             if (!audioContextWrapper.source || audioContextWrapper.source.mediaElement !== vocalControl) {
@@ -102,21 +104,18 @@ export const playVocal = (sentence: ISentence) => {
 
             // Lip-sync Animation
             audioContextWrapper.audioLevelInterval = setInterval(() => {
-              const audioLevel = getAudioLevel(
-                audioContextWrapper.analyser!,
-                audioContextWrapper.dataArray!,
-                bufferLength,
-              );
+              if (!owner.isCurrent()) return;
+              const audioLevel = pcm ? getLive2dVoiceLevel(analyser, pcm) : getAudioLevel(analyser, bins, bins.length);
               updateMaxAudioLevel(audioLevel);
 
-              performMouthAnimation(group, audioLevel);
+              performMouthAnimation(key, audioLevel, animationItem, pos, live2dLead);
             }, 50);
           } else {
             logger.warn('AudioContext is not ready, skip lip-sync analyzer for this vocal.');
           }
 
           const animationEndTime = Date.now() + 10000;
-          performBlinkAnimation(group, animationEndTime);
+          performBlinkAnimation(key, animationItem, pos, animationEndTime, owner.isCurrent);
 
           blinkEndTimer = setTimeout(() => {
             clearTimeout(audioContextWrapper.blinkTimerID);
@@ -149,3 +148,10 @@ export const playVocal = (sentence: ISentence) => {
     },
   };
 };
+
+function getLive2dVoiceLevel(analyser: AnalyserNode, pcm: Float32Array) {
+  analyser.getFloatTimeDomainData(pcm);
+  let sum = 0;
+  for (const sample of pcm) sum += sample * sample;
+  return 512 * Math.sqrt(sum / pcm.length);
+}
