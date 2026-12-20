@@ -367,7 +367,7 @@ test('editor calculation reset reuses displayed actors in both loading modes', a
     const stage = f.state([['actor', a]]);
     await f.hooks.prepareStage(stage, f.signal());
     const displayed = f.take('actor', a);
-    let calculationReset = false, previewClosed = false;
+    let calculationReset = false;
     const {resetStage} = moduleFrom('Core/controller/stage/resetStage.ts', {
       'lodash/cloneDeep': {default: require('lodash/cloneDeep')},
       '@/Core/controller/gamePlay/nextSentence': {cancelPendingForward() {}},
@@ -382,10 +382,9 @@ test('editor calculation reset reuses displayed actors in both loading modes', a
         resetAllStageState() {},
       }},
       '@/Core/controller/gamePlay/fastSkip': {stopFast() {}},
-      '@/Core/gameScripts/pixi/effectPreview': {closePixiEffectPreview() {previewClosed = true;}},
     });
     resetStage(true, true, {commitStageState: false});
-    assert.equal(calculationReset && previewClosed, true);
+    assert.equal(calculationReset, true);
     await f.hooks.prepareStage(stage, f.signal());
     assert.equal(f.actors.length, 1, `${mode}: unchanged preview must not create another model`);
     assert.equal(displayed.actor.disposed, false);

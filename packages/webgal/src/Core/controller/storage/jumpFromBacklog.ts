@@ -1,3 +1,4 @@
+import { restoreOrdinaryBacklog } from '@/Core/controller/gamePlay/ordinaryCameraCut';
 import { restoreStageScene } from './restoreStageScene';
 import { logger } from '../../util/logger';
 import { IStageState } from '@/Core/Modules/stage/stageInterface';
@@ -63,7 +64,7 @@ export const jumpFromBacklog = (index: number, refetchScene = true) => {
     stageStateManager.replaceCalculationStageState(newStageState);
 
     // 恢复演出
-    restorePerform();
+    restoreOrdinaryBacklog(newStageState.bgName, restorePerform);
 
     // 关闭backlog界面
     dispatch(setVisibility({ component: 'showBacklog', visibility: false }));

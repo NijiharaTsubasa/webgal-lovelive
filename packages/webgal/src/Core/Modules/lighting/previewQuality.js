@@ -83,7 +83,6 @@ export function createPreviewQuality(win, stage, offlineHost) {
         Number.isFinite(resolution) &&
         resolution > 0 &&
         Math.abs(resolution - parentResolution) > 1e-6 &&
-        !containsModelFigure(capture.target) &&
         frame.width > 0 &&
         frame.height > 0
       ) {

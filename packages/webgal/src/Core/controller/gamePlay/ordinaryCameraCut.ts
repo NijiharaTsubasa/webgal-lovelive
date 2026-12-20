@@ -1,4 +1,6 @@
 import axios from 'axios';
+import { getEnterDuration } from '@/Core/controller/stage/pixi/syncPixiStageState';
+import { setEbg } from '@/Core/gameScripts/changeBg/setEbg';
 import { cameraGeometry, cameraSameGeometry } from 'webgal-parser/src/camera';
 import { DEFAULT_BG_OUT_DURATION } from '@/Core/constants';
 import { isGltfCharacterUrl } from '@/Core/Modules/gltf/gltfCharacter';
@@ -90,8 +92,12 @@ function loadCutAnimation(name: string) {
   return request;
 }
 
-export function initializeUserAnimations() {
-  void loadAnimationTable().then((names) => Promise.all([...names].map(loadCutAnimation))).catch((error) => console.error(error));
+export async function initializeUserAnimations() {
+  const names = [...await loadAnimationTable()];
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(8, names.length) }, async () => {
+    while (next < names.length) await loadCutAnimation(names[next++]);
+  }));
 }
 
 function prepareCutAnimations(group: ReturnType<typeof ordinaryCameraGroup>) {
@@ -118,6 +124,29 @@ interface CrowdEntry {
 let crowdEntry: CrowdEntry | undefined;
 let pendingCut: { finish: () => void } | undefined;
 let mountCut = false;
+let backlogMount = false;
+let ordinaryFigureFrame: { until: number } | undefined;
+
+export function ordinaryAutoBlocked() {
+  return Boolean(pendingCut || (ordinaryFigureFrame && performance.now() < ordinaryFigureFrame.until));
+}
+
+export function restoreOrdinaryBacklog(bg: string, restore: () => void) {
+  const stage = WebGAL.gameplay.pixiStage;
+  if (!isOrdinaryCameraPlayback() || !stage || getEnterDuration(WebGAL.stageManager.getViewStageState(), 'bg-main', true) > 1 ||
+      (bg && (!ordinaryStillImage(bg) || !stage.assetLoader.resources[bg]?.texture))) return restore();
+  for (const item of [...stage.backgroundObjects]) {
+    if (!ordinaryStillImage(item.sourceUrl)) continue;
+    if (item.key.startsWith('bg-main-off') || (item.key === 'bg-main' && item.sourceUrl !== bg)) {
+      stage.removeAnimation(item.key + '-softoff');
+      stage.removeStageObjectByKey(item.key);
+    }
+  }
+  setEbg(bg, 0);
+  backlogMount = true;
+  try { restore(); } finally { backlogMount = false; }
+}
+
 let incomingBackground = '';
 let cutExitPose: { background: IStageObject; matrix: Matrix } | undefined;
 
@@ -188,6 +217,7 @@ export function takeCameraCutModel(id: string, url: string, bounds: Bounds): Cut
 
 export function cancelOrdinaryCameraCut() {
   pendingCut = undefined;
+  ordinaryFigureFrame = undefined;
   cutExitPose = undefined;
   discardCrowdEntry();
 }
@@ -201,7 +231,7 @@ export function isOrdinaryCameraCutPending() {
 }
 
 export function mountImageInCameraCut(url: string, kind: 'background' | 'figure', duration = 0) {
-  return kind === 'background' ? (mountCut && duration <= 1) || incomingBackground === url : mountCut && ordinaryStillImage(url);
+  return kind === 'background' ? (mountCut && duration <= 1) || incomingBackground === url || backlogMount : mountCut && ordinaryStillImage(url);
 }
 
 export function isHardCameraCut() {
@@ -209,7 +239,7 @@ export function isHardCameraCut() {
 }
 
 export function captureCameraCutExitPose(incoming: string) {
-  if (incomingBackground !== incoming || !ordinaryStillImage(incoming)) return;
+  if ((globalThis as { __BFT_PREVIEW?: boolean }).__BFT_PREVIEW || !ordinaryStillImage(incoming)) return;
   const background = WebGAL.gameplay.pixiStage?.getStageObjByKey('bg-main');
   const container = background?.pixiContainer;
   if (!background || !ordinaryStillImage(background.sourceUrl) || background.sourceUrl === incoming ||
@@ -260,7 +290,21 @@ export async function advanceOrdinaryCameraCut(advance: () => void | Promise<voi
   const urls = group?.background && group.background !== previous ? [group.background, ...group.images] : undefined;
   const incoming = group?.incoming && group.incoming !== previous ? group.incoming : '';
   const advanceAndPrepare = async () => {
+    const before = stage.figureObjects.slice();
     await advance();
+    const added = stage.figureObjects.filter((item) => item.sourceType === 'live2d' && !before.includes(item));
+    if (added.length && stage.currentApp) {
+      const frame = ordinaryFigureFrame = { until: performance.now() + 5000 };
+      const renderer = stage.currentApp.renderer;
+      const drawn = () => {
+        if (ordinaryFigureFrame === frame && performance.now() < frame.until &&
+            (!('renderingToScreen' in renderer && renderer.renderingToScreen) ||
+              added.some(item => stage.figureObjects.includes(item) && !item.pixiContainer?.children.length))) return;
+        renderer.off('postrender', drawn);
+        if (ordinaryFigureFrame === frame) ordinaryFigureFrame = undefined;
+      };
+      renderer.on('postrender', drawn);
+    }
     const next = ordinaryCameraGroup(data.currentScene, data.currentSentenceId);
     void prepareCutAnimations(next)?.catch((error) => console.error(error));
     prepareCrowdEntry(stage, data.currentScene, data.currentSentenceId, next);

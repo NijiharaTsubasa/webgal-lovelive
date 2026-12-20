@@ -10,6 +10,7 @@ import { bindExtraFunc } from '@/Core/util/coreInitialFunction/bindExtraFunc';
 import { startPreviewSyncRuntime } from '@/Core/util/syncWithEditor/previewSyncRuntime';
 import PixiStage from '@/Core/controller/stage/pixi/PixiController';
 import { syncPixiStageState } from '@/Core/controller/stage/pixi/syncPixiStageState';
+import { isCameraOfflineExport } from '@/Core/controller/stage/pixi/cameraStage';
 import { initializeUserAnimations } from '@/Core/controller/gamePlay/ordinaryCameraCut';
 import { __INFO } from '@/config/info';
 import { WebGAL } from '@/Core/WebGAL';
@@ -46,7 +47,8 @@ export const initializeScript = async (): Promise<void> => {
   // 获得 userAnimation
   loadStyle('./game/userStyleSheet.css');
   // 获得 user Animation
-  initializeUserAnimations();
+  const animations = initializeUserAnimations();
+  if (!isCameraOfflineExport()) void animations.catch((error) => console.error(error));
   // 获取start场景
   const sceneUrl: string = assetSetter('start.txt', fileType.scene);
   // 场景写入到运行时
@@ -57,6 +59,7 @@ export const initializeScript = async (): Promise<void> => {
   });
   // 获取游戏信息
   await infoFetcher('./game/config.txt');
+  if (isCameraOfflineExport()) await animations;
   const { prefetchCurrentSceneByProgress } = await import('@/Core/util/prefetcher/progressPrefetcher');
   /**
    * 启动Pixi

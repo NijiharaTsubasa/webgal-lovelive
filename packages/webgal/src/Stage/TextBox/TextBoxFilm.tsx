@@ -3,14 +3,25 @@ import { useEffect } from 'react';
 import { useSelector } from 'react-redux';
 import { RootState } from '@/store/store';
 
-import { PERFORM_CONFIG } from '@/config';
+import { useFontFamily } from '@/hooks/useFontFamily';
+import { useTextDelay } from '@/hooks/useTextOptions';
+import { WebGAL } from '@/Core/WebGAL';
 import { useStageState } from '@/hooks/useStageState';
 
 export const TextBoxFilm = () => {
   const stageState = useStageState();
   const userDataState = useSelector((state: RootState) => state.userData);
-  useEffect(() => {});
-  const textDelay = PERFORM_CONFIG.textInitialDelay - 20 * userDataState.optionData.textSpeed;
+  const fontFamily = useFontFamily();
+  useEffect(() => {
+    const settle = () => {
+      document.querySelectorAll('.' + styles.TextBox_textElement_start).forEach((node) => {
+        node.className = styles.TextBox_textElement_Settled;
+      });
+    };
+    WebGAL.events.textSettle.on(settle);
+    return () => WebGAL.events.textSettle.off(settle);
+  }, []);
+  const textDelay = useTextDelay(userDataState.optionData.textSpeed);
   const size = userDataState.optionData.textSize * 50 + 200 + '%';
 
   // 拆字
@@ -46,7 +57,7 @@ export const TextBoxFilm = () => {
     );
   });
   return (
-    <div id="textBoxMain" className={styles.TextBox_main}>
+    <div id="textBoxMain" className={styles.TextBox_main} style={{ fontFamily }}>
       {/* <div id="miniAvatar" className={styles.miniAvatarContainer}> */}
       {/*   {stageState.miniAvatar !== '' && */}
       {/*     <img className={styles.miniAvatarImg} alt="miniAvatar" src={stageState.miniAvatar}/>} */}

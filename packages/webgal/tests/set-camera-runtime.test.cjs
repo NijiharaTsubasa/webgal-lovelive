@@ -64,7 +64,7 @@ function fixture({ offlinePlanning = false, offlineRender = false } = {}) {
     removePerformByName(name) { state.PerformList = state.PerformList.filter(({ id }) => id !== name); },
     removeAllPerform() { state.PerformList = []; },
     applyCommittedPixiEffects() {},
-    commit(options) { if (offlineRender) log.push(options); },
+    commit(options) { if (offlineRender || offlinePlanning) log.push(options); },
   };
   const entry = { cameraEntry: [] };
   const controller = {
@@ -91,6 +91,7 @@ function fixture({ offlinePlanning = false, offlineRender = false } = {}) {
     '@/Core/util/offlineExportHost': { offlineExportHost: offlinePlanning || offlineRender ? { shouldRenderGltfFrames: () => !offlinePlanning } : undefined },
     '@/Core/controller/gamePlay/nextSentence': { continueSentence: (keep = false) => log.push({ continue: keep }) },
     '@/Core/controller/gamePlay/runScript': { runScript: (sentence) => log.push(sentence) },
+    '@/Core/controller/gamePlay/ordinaryCameraCut': {},
     '@/Core/controller/gamePlay/stopAllPerform': {},
     './restoreStageScene': {},
     '@/store/store': {},
@@ -268,17 +269,17 @@ test('capture and restore keep a selected 2D portrait’s baseline and all appea
   assert.equal(f.background.x, 0);
 });
 
-test('offline prefix skips stage-only mounts and measures figure shots without preparing actors', async () => {
+test('offline prefix commits stage-only shots and measures figure shots without preparing actors', async () => {
   const f = fixture({ offlineRender: true });
   f.state.freeFigure = [actor];
   f.object(actor.key, actor.name, { x: 250, y: 250 }, actorBounds);
   const prepare = options => f.cameraStage.prepareCameraStageForPreview(() => true, f.sentence(config(options)).content);
   await prepare({});
   await prepare({ action: 'restore' });
-  assert.deepEqual(f.log, []);
+  assert.deepEqual(f.log, Array(2).fill({ skipAnimation: true, gltfLayoutOnly: true }));
   await prepare({ points: [actorFocus] });
   await prepare({ scope: 'objects', targets: { background: false, figures: [actor.key] } });
-  assert.deepEqual(f.log, Array(2).fill({ skipAnimation: true, gltfLayoutOnly: true }));
+  assert.deepEqual(f.log, Array(4).fill({ skipAnimation: true, gltfLayoutOnly: true }));
 });
 
 test('editor camera geometry waits for the focused actor while final stage preparation stays separate', async () => {
@@ -290,13 +291,14 @@ test('editor camera geometry waits for the focused actor while final stage prepa
   assert.deepEqual(f.log, []);
 });
 
-test('offline timing uses the camera path duration without waiting for figure geometry', async () => {
+test('offline planning publishes the stage and measures camera geometry without rendering glTF pixels', async () => {
   const f = fixture({ offlinePlanning: true });
   f.state.freeFigure = [actor];
+  mountActor(f);
   await f.cameraStage.prepareCameraStageForPreview(() => true);
   const perform = f.camera.setCamera(f.sentence(config({ points: [actorFocus, point({ duration: 450 })] })));
   assert.equal(perform.duration, 1450);
-  assert.deepEqual(f.log, []);
+  assert.deepEqual(f.log, [{ skipAnimation: true, gltfLayoutOnly: true }]);
 });
 
 test('keep permits dialogue overlap and continue advances once at timed completion', (t) => {

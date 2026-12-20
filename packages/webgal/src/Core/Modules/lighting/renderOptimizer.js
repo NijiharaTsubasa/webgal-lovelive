@@ -1,5 +1,19 @@
 // 北风猫 WebGAL 1.2 BeifengRenderOptimizer.
+import { GodrayFilter } from '@pixi/filter-godray';
+import { AdjustmentFilter, AdvancedBloomFilter } from 'pixi-filters';
+import { filters } from 'pixi.js';
+import { BevelFilter } from '@/Core/controller/stage/pixi/shaders/BevelFilter';
 import nativeCatalog from './renderOptimizerCatalog.json';
+
+// Capture the original methods before any instance or prototype overrides.
+const nativeApply = {
+  adjustment: AdjustmentFilter.prototype.apply,
+  bevel: BevelFilter.prototype.apply,
+  godray: GodrayFilter.prototype.apply,
+  bloom: AdvancedBloomFilter.prototype.apply,
+  blur: filters.BlurFilter.prototype.apply,
+  alpha: filters.AlphaFilter.prototype.apply,
+};
 
 let catalog = nativeCatalog;
 
@@ -191,7 +205,7 @@ export function install({ P, stage, app, ownsFigureFilter }) {
         ) || null;
       admission.set(program, known);
     }
-    return known && Function.prototype.toString.call(filter.apply) === known.apply ? known : null;
+    return known && filter.apply === nativeApply[known.kind] ? known : null;
   }
   function backgroundKey(state) {
     const filters = state?.filters;
@@ -417,7 +431,7 @@ export function install({ P, stage, app, ownsFigureFilter }) {
   function optimizedApply(filter, input, output, clear) {
     const u = filter.uniforms;
     if (
-      !ownsFigureFilter(filter, system.activeState?.target) ||
+      !ownsFigureFilter(filter) ||
       u.uFirstPass <= 0.5 ||
       u.uLastPass <= 0.5 ||
       u.uReceiverKind <= 0.5

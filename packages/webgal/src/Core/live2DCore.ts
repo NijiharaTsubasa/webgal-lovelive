@@ -101,6 +101,15 @@ export class Live2DCore {
               }
               breathe(dt, now);
             };
+            const drawInternal = internalModel.draw.bind(internalModel);
+            internalModel.draw = (gl) => {
+              const disableCulling = internalModel.disableCulling;
+              try {
+                drawInternal(gl);
+              } finally {
+                internalModel.disableCulling = disableCulling;
+              }
+            };
             coreModel.update = () => modelContext.update();
             coreModel.draw = () => {
               modelContext.preDraw(coreModel.drawParamWebGL);

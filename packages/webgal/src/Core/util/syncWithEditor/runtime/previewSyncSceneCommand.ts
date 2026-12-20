@@ -12,13 +12,8 @@ import { commandType, ISentence } from '@/Core/controller/scene/sceneInterface';
 import {
   isCameraOfflineExport, isOrdinaryCameraPlayback, prepareCameraStageForPreview, readCameraStage,
 } from '@/Core/controller/stage/pixi/cameraStage';
-import { prepareOrdinaryCameraAnimations } from '@/Core/controller/gamePlay/ordinaryCameraCut';
-import { setCameraFastPreviewTarget } from '@/Core/gameScripts/setCamera';
-import { setHandheldFastPreviewTarget } from '@/Core/gameScripts/setHandheld';
-import { setWindFastPreviewTarget } from '@/Core/gameScripts/setWind';
-import { setLightingFastPreviewTarget } from '@/Core/gameScripts/setLighting';
+import { cancelOrdinaryCameraCut, prepareOrdinaryCameraAnimations } from '@/Core/controller/gamePlay/ordinaryCameraCut';
 import { lightingRuntime } from '@/Core/Modules/lighting/lightingRuntime';
-import { offlineExportHost } from '@/Core/util/offlineExportHost';
 import { assetSetter, fileType } from '@/Core/util/gameAssetsAccess/assetSetter';
 import type { FastPreviewTimeoutPayload, SyncScenePayload, SyncSceneSettleMode } from '@/types/editorPreviewProtocol';
 import { applyPreviewDebugVariables } from './previewDebugVariables';
@@ -55,9 +50,11 @@ export function executePreviewSyncSceneCommand(
   { sceneName, sentenceId, debugVariables, settleMode = 'normal', stopBeforeTarget }: SyncScenePayload,
   callbacks: PreviewSyncSceneCommandCallbacks = {},
 ): void {
+  cancelOrdinaryCameraCut();
   const isLatest = () => callbacks.isLatest?.() ?? true;
   logger.warn('正在跳转到' + sceneName + ':' + sentenceId);
   WebGAL.gameplay.isFastPreview = false;
+  WebGAL.gameplay.lightingFastTarget = false;
 
   const dispatch = webgalStore.dispatch;
   dispatch(setVisibility({ component: 'showTitle', visibility: false }));
@@ -111,6 +108,7 @@ export function executePreviewSyncSceneCommand(
 
       stopFast();
       WebGAL.gameplay.isFastPreview = false;
+      WebGAL.gameplay.lightingFastTarget = false;
       logger.error('实时预览跳转错误', error);
       callbacks.onSettled?.(null);
     });
@@ -130,6 +128,7 @@ export async function runFastPreview(
   cameraPreview.clearPreview();
   stopFast();
   WebGAL.gameplay.isFastPreview = true;
+  WebGAL.gameplay.lightingFastTarget = false;
   let forwardCount = 0;
   let isTimedOut = false;
   let stopReason: FastPreviewStopReason = 'target-reached';
@@ -137,10 +136,8 @@ export async function runFastPreview(
   let suspendedElapsedMs = 0;
   let didRunBeforeTargetScriptExecute = false;
   let cameraPending = false;
-  const embeddedPreview = typeof window !== 'undefined' && window.parent !== window;
-  const needsCameraGeometry = offlineExportHost?.shouldRenderGltfFrames?.() !== false && (
-    options.stopBeforeTarget || (settleMode === 'immediate' && (embeddedPreview || isCameraOfflineExport()))
-  );
+  const needsCameraGeometry = options.stopBeforeTarget || (settleMode === 'immediate' &&
+    ((globalThis as { __BFT_PREVIEW?: boolean }).__BFT_PREVIEW === true || isCameraOfflineExport()));
   const cameraEditor = !isCameraOfflineExport() && (options.stopBeforeTarget || isOrdinaryCameraPlayback());
   const needsGeometryAt = (id: number) => {
     const sentence = WebGAL.sceneManager.sceneData.currentScene.sentenceList[id];
@@ -196,33 +193,23 @@ export async function runFastPreview(
       }
       suspendedElapsedMs += performance.now() - assetWaitStarted;
       if (!isLatest()) return null;
-      let isForwarded: boolean;
-      try {
-        isForwarded = forward({
-          scriptExecution: {
-            shouldStopBeforeSentence: ({ sceneName, sentenceId }) => {
-              if (options.stopBeforeTarget && sceneName === currentSceneName && sentenceId >= targetSentenceId) return true;
-              cameraPending = Boolean(needsGeometryAt(sentenceId) &&
-                (sceneName !== prevSceneName || sentenceId !== prevSentenceId));
-              return cameraPending;
-            },
-            beforeSentenceExecute: ({ sceneName, sentenceId }) => {
-              // sync-scene 的 sentenceId 是目标语句执行后的停止指针，目标编辑语句是 sentenceId - 1。
-              const isFastPreviewTarget = !options.stopBeforeTarget && sceneName === currentSceneName && sentenceId === targetSentenceId - 1;
-              setCameraFastPreviewTarget(isFastPreviewTarget);
-              setHandheldFastPreviewTarget(isFastPreviewTarget);
-              setWindFastPreviewTarget(isFastPreviewTarget);
-              setLightingFastPreviewTarget(isFastPreviewTarget);
-              runBeforeTargetScriptExecute(sceneName, sentenceId);
-            },
+      const isForwarded = forward({
+        scriptExecution: {
+          shouldStopBeforeSentence: ({ sceneName, sentenceId }) => {
+            if (options.stopBeforeTarget && sceneName === currentSceneName && sentenceId >= targetSentenceId) return true;
+            cameraPending = Boolean(needsGeometryAt(sentenceId) &&
+              (sceneName !== prevSceneName || sentenceId !== prevSentenceId));
+            return cameraPending;
           },
-        });
-      } finally {
-        setCameraFastPreviewTarget(false);
-        setHandheldFastPreviewTarget(false);
-        setWindFastPreviewTarget(false);
-        setLightingFastPreviewTarget(false);
-      }
+          beforeSentenceExecute: ({ sceneName, sentenceId }) => {
+            // sync-scene 的 sentenceId 是目标语句执行后的停止指针，目标编辑语句是 sentenceId - 1。
+            if (!options.stopBeforeTarget && sceneName === currentSceneName && sentenceId === targetSentenceId - 1) {
+              WebGAL.gameplay.lightingFastTarget = true;
+            }
+            runBeforeTargetScriptExecute(sceneName, sentenceId);
+          },
+        },
+      });
       forwardCount++;
       const postForwardSceneName = WebGAL.sceneManager.sceneData.currentScene.sceneName;
       const postForwardSentenceId = WebGAL.sceneManager.sceneData.currentSentenceId;
@@ -265,6 +252,7 @@ export async function runFastPreview(
   } finally {
     if (isLatest()) {
       WebGAL.gameplay.isFastPreview = false;
+      WebGAL.gameplay.lightingFastTarget = false;
     }
   }
 

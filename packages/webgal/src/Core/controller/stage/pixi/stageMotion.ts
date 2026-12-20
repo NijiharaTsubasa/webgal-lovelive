@@ -112,20 +112,17 @@ function moveMatrix(matrix: Matrix, pivot: { x: number; y: number }, step: WalkS
 }
 
 export class StageMotion {
-  private readonly poseBaselines = new WeakMap<IScene, Map<number, { key: string; pose?: FigurePose | null }>>();
-  private poseDraft?: { owner: unknown; key: string; value: FigurePose };
+  private readonly figureBaselines = new WeakMap<IScene, Map<number, { key: string; meta: FigureMotion }>>();
+  private figureDraft?: {
+    owner: unknown; key: string; line: number; base?: FigureMotion; wanted?: FigurePreviewValues;
+    values: FigureColors & { bfxPose?: FigurePose; bfxWalk?: FigureWalk | 'inherit' | null };
+  };
   private readonly exitMotion = new WeakMap<Container, FigureMotion>();
   private readonly layer = new Container();
   public readonly wind: StageWind;
-  private readonly colorBaselines = new WeakMap<IScene, Map<number, { key: string; colors: FigureColors }>>();
-  private colorDraft?: {
-    owner: unknown; key: string; line: number; values: FigureColors; wanted: FigurePreviewValues;
-  };
   private readonly walkTransforms = new WeakMap<Container, WalkTransform>();
-  private readonly walkBaselines = new WeakMap<IScene, Map<number, { key: string; walk?: FigureWalk | null }>>();
   private saved?: { raw: string; state: HandheldState };
   private cameraDraft?: { owner: unknown; state: HandheldState };
-  private walkDraft?: { owner: unknown; key: string; line: number; value: FigureWalk | 'inherit' | null; base?: FigureWalk | null };
   private handheldApplied = false;
 
   public constructor(private readonly stage: PixiStage, app: Application) {
@@ -218,32 +215,22 @@ export class StageMotion {
     return this.wind.live2dBinding(sprite, key, object.sourceExt === 'json')?.getPose().data ?? null;
   }
 
-  public applyPose(scene: IScene, key: string, line: number | undefined, raw: string | null,
+  public applyPose(key: string, raw: string | null,
     show: boolean, exists: boolean, poseAt: number | null) {
     const old = stageStateManager.getCalculationStageState().figureMetaData[key]?.bfxPose;
-    if (raw === null && !old) return;
-    if (line !== undefined && raw !== null) {
-      let lines = this.poseBaselines.get(scene);
-      if (!lines) this.poseBaselines.set(scene, lines = new Map());
-      lines.set(line, { key, pose: exists ? old : null });
-    }
+    if (raw === null && (!old || show)) return;
     let next: FigurePose | null = null;
     if (show && raw && raw !== 'off') {
-      try {
-        const target = JSON.parse(decodeURIComponent(raw)) as PoseTarget;
-        next = startPose({ p: target.p ?? {}, d: target.d ?? {}, ms: target.ms ?? 0 },
-          exists ? old : undefined, exportTime() !== undefined ? poseAt ?? motionTime() : motionTime());
-      } catch (error) {
-        console.warn('无法读取 Live2D 自定义姿势', error);
-        return;
-      }
+      const target = JSON.parse(decodeURIComponent(raw)) as PoseTarget | null;
+      if (target) next = startPose(target, exists ? old : undefined,
+        exportTime() !== undefined ? poseAt ?? motionTime() : motionTime());
     }
     stageStateManager.setFigureMetaData([key, 'bfxPose', next, false]);
     this.stage.requestLightingRender();
   }
 
   public pose(key: string) {
-    return this.poseDraft?.key === key ? this.poseDraft.value
+    return this.figureDraft?.key === key && this.figureDraft.values.bfxPose ? this.figureDraft.values.bfxPose
       : stageStateManager.getCalculationStageState().figureMetaData[key]?.bfxPose;
   }
 
@@ -252,84 +239,60 @@ export class StageMotion {
     return runtime.setPose(pose, pose ? poseMix(pose, motionTime()) : 1);
   }
 
+  public rememberFigure(scene: IScene, key: string, line: number, exists: boolean) {
+    let lines = this.figureBaselines.get(scene);
+    if (!lines) this.figureBaselines.set(scene, lines = new Map());
+    const current = stageStateManager.getCalculationStageState().figureMetaData[key];
+    const meta = exists ? { bfxWalk: current?.bfxWalk, bfxPose: current?.bfxPose,
+      hairColor: current?.hairColor, irisColor: current?.irisColor } : {};
+    lines.set(line, { key, meta });
+    if (this.figureDraft?.key === key && this.figureDraft.line === line) this.figureDraft.base = meta;
+  }
+
   public figure(owner: unknown, key: string, line: number, values: FigurePreviewValues) {
-    if (values.bfxPose) {
-      const entry = this.poseBaselines.get(WebGAL.sceneManager.sceneData.currentScene)?.get(line);
-      const from = entry?.key === key ? entry.pose : stageStateManager.getCalculationStageState().figureMetaData[key]?.bfxPose;
-      this.poseDraft = { owner, key, value: startPose(values.bfxPose.to, from, motionTime()) };
-      this.stage.requestLightingRender();
-    } else if (this.poseDraft) {
-      this.poseDraft = undefined;
-      this.stage.requestLightingRender();
-    }
-    if (colorKeys.some((channel) => channel in values)) {
-      const scene = WebGAL.sceneManager.sceneData.currentScene;
-      const entry = this.colorBaselines.get(scene)?.get(line);
-      const meta = stageStateManager.getCalculationStageState().figureMetaData[key];
-      const base = entry?.key === key ? entry.colors : meta;
-      const draft = this.colorDraft;
-      const prior = draft && draft.owner === owner && draft.key === key ? draft : undefined;
-      const now = motionTime();
-      const colors: FigureColors = {};
-      const duration = values.colorDuration ?? 0;
-      for (const channel of colorKeys) {
-        if (!(channel in values)) continue;
-        const value = values[channel];
-        if (value === 'inherit') colors[channel] = base?.[channel];
-        else if (duration <= 0) colors[channel] = readColor(value ?? null, channel);
-        else if (prior?.wanted[channel] === value && prior?.wanted.colorDuration === duration) {
-          colors[channel] = prior.values[channel];
-        } else {
-          const from = prior && prior.wanted[channel] !== value && prior.wanted[channel] !== 'inherit'
-            ? prior.values[channel] : base?.[channel];
-          colors[channel] = startLive2dColor(from, readColor(value ?? null, channel), duration, now);
-        }
-      }
-      this.colorDraft = { owner, key, line, values: colors, wanted: values };
-      this.stage.requestLightingRender();
-    } else if (this.colorDraft) {
-      this.colorDraft = undefined;
-      this.stage.requestLightingRender();
-    }
-    if (!('bfxWalk' in values)) {
-      if (this.walkDraft) {
-        this.walkDraft = undefined;
-        this.stage.requestLightingRender();
-      }
-      return;
-    }
     const now = motionTime();
-    const previousDraft = this.walkDraft;
-    const prior = previousDraft?.owner === owner && previousDraft?.key === key ? previousDraft : undefined;
-    const scene = WebGAL.sceneManager.sceneData.currentScene;
-    const before = this.walkBaselines.get(scene)?.get(line);
-    const value = values.bfxWalk ?? null;
-    const previous = prior?.value && prior.value !== 'inherit'
-      ? prior.value : stageStateManager.getCalculationStageState().figureMetaData[key]?.bfxWalk;
-    this.walkDraft = {
-      owner, key, line, base: before?.key === key ? before.walk : prior?.base,
-      value: Array.isArray(value) ? startWalk(value, now, previous) : value,
-    };
+    const prior = this.figureDraft && this.figureDraft.owner === owner && this.figureDraft.key === key ? this.figureDraft : undefined;
+    const entry = this.figureBaselines.get(WebGAL.sceneManager.sceneData.currentScene)?.get(line);
+    const base = entry?.key === key ? entry.meta : prior?.base;
+    const meta = stageStateManager.getCalculationStageState().figureMetaData[key];
+    const draft: NonNullable<StageMotion['figureDraft']> = { owner, key, line, base, values: {} };
+    if (values.bfxPose) {
+      draft.values.bfxPose = values.bfxPose.to.ms
+        ? { to: values.bfxPose.to, from: (base ?? meta)?.bfxPose?.to, start: now, session: performance.timeOrigin }
+        : values.bfxPose;
+    }
+    if ('bfxWalk' in values) {
+      const previous = prior?.values.bfxWalk || meta?.bfxWalk;
+      draft.values.bfxWalk = Array.isArray(values.bfxWalk)
+        ? startWalk(values.bfxWalk, now, previous === 'inherit' ? null : previous) : values.bfxWalk;
+    }
+    if ('colorDuration' in values) draft.wanted = values;
+    for (const channel of colorKeys) {
+      if (!(channel in values)) continue;
+      const value = values[channel];
+      const duration = values.colorDuration;
+      if (!duration || value === 'inherit') draft.values[channel] = value;
+      else if (prior?.wanted && prior.wanted[channel] === value && prior.wanted.colorDuration === duration) {
+        draft.values[channel] = prior.values[channel];
+      } else {
+        const from = prior?.wanted && prior.wanted[channel] !== value && prior.values[channel] !== 'inherit'
+          ? prior.values[channel] : (base ?? meta)?.[channel];
+        draft.values[channel] = startLive2dColor(from, value ?? null, duration, now);
+      }
+    }
+    this.figureDraft = draft;
     this.stage.requestLightingRender();
   }
 
   public clear(owner: unknown) {
     let changed = this.wind.clear(owner);
-    if (this.poseDraft?.owner === owner) { this.poseDraft = undefined; changed = true; }
-    if (this.colorDraft?.owner === owner) { this.colorDraft = undefined; changed = true; }
-    if (this.walkDraft && this.walkDraft.owner === owner) { this.walkDraft = undefined; changed = true; }
+    if (this.figureDraft && this.figureDraft.owner === owner) { this.figureDraft = undefined; changed = true; }
     if (this.cameraDraft && this.cameraDraft.owner === owner) { this.cameraDraft = undefined; changed = true; }
     if (changed) this.stage.requestLightingRender();
   }
 
-  public applyWalk(scene: IScene, id: string, line: number | undefined, raw: string | null, show: boolean, exists: boolean, walkAt: number | null) {
+  public applyWalk(id: string, raw: string | null, show: boolean, exists: boolean, walkAt: number | null) {
     const old = stageStateManager.getCalculationStageState().figureMetaData[id]?.bfxWalk;
-    if (raw !== null && line !== undefined) {
-      let baselines = this.walkBaselines.get(scene);
-      if (!baselines) this.walkBaselines.set(scene, baselines = new Map());
-      baselines.set(line, { key: id, walk: exists ? old ?? null : null });
-      if (this.walkDraft?.key === id && this.walkDraft.line === line) this.walkDraft.base = exists ? old ?? null : null;
-    }
     const keep = show && exists;
     if ((keep && raw === 'inherit') || ((raw === null || !show) && (!old || keep))) return;
     let next: FigureWalk | null = null;
@@ -352,22 +315,10 @@ export class StageMotion {
   }
 
   public applyColors(
-    scene: IScene, id: string, line: number | undefined, values: ColorArgs,
+    id: string, values: ColorArgs,
     show: boolean, exists: boolean, duration: number, colorAt: number | null,
   ) {
     const meta = stageStateManager.getCalculationStageState().figureMetaData[id];
-    const hasColor = colorKeys.some((channel) => values[channel] != null);
-    if (hasColor && line !== undefined) {
-      const colors = exists ? { hairColor: meta?.hairColor, irisColor: meta?.irisColor } : {};
-      let baselines = this.colorBaselines.get(scene);
-      if (!baselines) this.colorBaselines.set(scene, baselines = new Map());
-      baselines.set(line, { key: id, colors });
-      if (this.colorDraft?.key === id && this.colorDraft.line === line) {
-        for (const channel of colorKeys) {
-          if (this.colorDraft.wanted[channel] === 'inherit') this.colorDraft.values[channel] = colors[channel];
-        }
-      }
-    }
     const keep = show && exists;
     let changed = false;
     for (const channel of colorKeys) {
@@ -385,14 +336,22 @@ export class StageMotion {
 
   private colors(key: string) {
     const meta = stageStateManager.getCalculationStageState().figureMetaData[key];
-    return this.colorDraft?.key === key ? { ...meta, ...this.colorDraft.values } : meta;
+    const draft = this.figureDraft;
+    if (draft?.key !== key) return meta;
+    const colors = { ...meta };
+    for (const channel of colorKeys) {
+      if (!(channel in draft.values)) continue;
+      const value = draft.values[channel];
+      colors[channel] = value === 'inherit' ? (draft.base ?? meta)?.[channel] : value;
+    }
+    return colors;
   }
 
   private walk(key: string) {
     const walk = stageStateManager.getCalculationStageState().figureMetaData[key]?.bfxWalk;
-    const draft = this.walkDraft;
-    if (!draft || draft.key !== key) return walk;
-    return draft.value === 'inherit' ? draft.base === undefined ? walk : draft.base : draft.value;
+    const draft = this.figureDraft;
+    if (draft?.key !== key || !('bfxWalk' in draft.values)) return walk;
+    return draft.values.bfxWalk === 'inherit' ? draft.base ? draft.base.bfxWalk : walk : draft.values.bfxWalk;
   }
 
   public hasAnimation() {
@@ -403,7 +362,7 @@ export class StageMotion {
       || this.stage.figureObjects.some(object => {
         if (!object.isExiting) return this.walk(object.key) || hasLive2dPaletteAnimation(this.colors(object.key), now);
         const exit = object.pixiContainer && this.exitMotion.get(object.pixiContainer);
-        return exit && ((object.sourceType !== 'gltf' && exit.bfxWalk) || hasLive2dPaletteAnimation(exit, now));
+        return exit && (exit.bfxWalk || hasLive2dPaletteAnimation(exit, now));
       }));
   }
 
@@ -441,11 +400,10 @@ export class StageMotion {
             const rig = pose ? binding?.getPose() : binding?.pose;
             if (!rig) continue;
             rig.state = pose;
-            if (pose) rig.mix = poseMix(pose, now);
           }
         }
       }
-      const step = object.isExiting ? exit && object.sourceType !== 'gltf' && exit.bfxWalk : this.walk(object.key);
+      const step = object.isExiting ? exit && exit.bfxWalk : this.walk(object.key);
       const animated = this.walkTransforms.get(container);
       const transform = container.transform;
       if (step) {

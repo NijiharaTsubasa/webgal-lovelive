@@ -220,10 +220,10 @@ export interface PoseTarget {
 }
 
 export interface FigurePose {
-  from?: PoseTarget;
+  from?: PoseTarget | null;
   to: PoseTarget;
-  start: number;
-  session: number;
+  start?: number;
+  session?: number;
 }
 
 export interface FigureWalk {

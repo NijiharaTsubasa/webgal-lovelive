@@ -45,7 +45,7 @@ function getFigureIdentity({ sourceUrl, position, bounds }: ISyncFigureSlotPaylo
  *
  * 入场动画本身由 changeBg/changeFigure 作为演出产出，这里只需要时长来同步其他视觉元素。
  */
-function getEnterDuration(stageState: IStageState, target: string, isBg: boolean): number {
+export function getEnterDuration(stageState: IStageState, target: string, isBg: boolean): number {
   const animationSettings = stageState.animationSettings.find((setting) => setting.target === target);
   if (animationSettings?.enterAnimationName) {
     return getAnimateDuration(animationSettings.enterAnimationName);

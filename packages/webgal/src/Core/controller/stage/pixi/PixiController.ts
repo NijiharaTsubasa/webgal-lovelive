@@ -28,9 +28,9 @@ import { createGltfCharacter, gltfCanvasSize, type GltfCharacterRuntime } from '
 import { takePreparedGltfCharacter } from '@/Core/Modules/gltf/gltfSceneResidency';
 import { GltfCharacterSprite } from './GltfCharacterSprite';
 import { webgalStore } from '@/store/store';
-import { hasCameraComposition, reconcileCameraAnchor } from './cameraStage';
+import { hasCameraComposition, isCameraOfflineExport, isOrdinaryCameraPlayback, reconcileCameraAnchor } from './cameraStage';
 import { cameraPreview } from '@/Core/util/syncWithEditor/runtime/cameraPreview';
-import { mountImageInCameraCut, takeCameraCutModel } from '@/Core/controller/gamePlay/ordinaryCameraCut';
+import { loadCameraCutLive2d, mountImageInCameraCut, takeCameraCutModel } from '@/Core/controller/gamePlay/ordinaryCameraCut';
 import { getAnimateDuration } from '@/Core/Modules/animationFunctions';
 import { StageMotion } from './stageMotion';
 
@@ -463,6 +463,9 @@ export default class PixiStage {
     // 挂载
     this.backgroundContainer.addChild(thisBgContainer);
     const bgUuid = uuid();
+    const setting = stageStateManager.getViewStageState().animationSettings.find((entry) => entry.target === key);
+    const duration = setting?.enterAnimationName ? getAnimateDuration(setting.enterAnimationName) : setting?.enterDuration ?? Infinity;
+    const immediate = mountImageInCameraCut(url, 'background', duration) && Boolean(loader.resources[url]?.texture);
     const sourceExt = this.getExtName(url);
     this.backgroundObjects.push({
       uuid: bgUuid,
@@ -475,10 +478,17 @@ export default class PixiStage {
 
     // 完成图片加载后执行的函数
     const setup = () => {
-      // TODO：找一个更好的解法，现在的解法是无论是否复用原来的资源，都设置一个延时以让动画工作正常！
-      const mount = () => {
+      const mount = async () => {
         const texture = loader.resources?.[url]?.texture;
         if (texture && this.getStageObjByUuid(bgUuid)) {
+          const resource = texture.baseTexture.resource;
+          if (((duration > 1 && !immediate) || !isOrdinaryCameraPlayback()) && sourceExt !== 'gif' &&
+              resource instanceof PIXI.ImageResource && typeof createImageBitmap === 'function') {
+            resource.createBitmap = true;
+            resource.preserveBitmap = true;
+            await resource.process().catch(() => { resource.createBitmap = false; });
+            if (!this.getStageObjByUuid(bgUuid)) return;
+          }
           /**
            * 重设大小
            */
@@ -494,9 +504,7 @@ export default class PixiStage {
           this.requestRender();
         }
       };
-      const setting = stageStateManager.getViewStageState().animationSettings.find((entry) => entry.target === key);
-      const duration = setting?.enterAnimationName ? getAnimateDuration(setting.enterAnimationName) : setting?.enterDuration ?? Infinity;
-      if (loader.resources[url]?.texture && mountImageInCameraCut(url, 'background', duration)) mount();
+      if (loader.resources[url]?.texture && immediate) void mount();
       else scheduleAssetMount(mount);
     };
 
@@ -1301,94 +1309,83 @@ export default class PixiStage {
       const instance = this;
 
       const setup = (stage: PixiStage) => {
-        if (thisFigureContainer && this.getStageObjByUuid(figureUuid)) {
-          (async function () {
-            let overrideBounds: [number, number, number, number] = [0, 0, 0, 0];
-            const mot = stageStateManager.getViewStageState().live2dMotion.find((e) => e.target === key);
-            if (mot?.overrideBounds) {
-              overrideBounds = mot.overrideBounds;
-            }
-            console.log(overrideBounds);
-            const prepared = takeCameraCutModel(key, jsonPath, overrideBounds);
-            const ready = prepared instanceof Promise ? await prepared : prepared;
-            const models = [ready ?? await Live2D.Live2DModel.from(jsonPath, {
-                autoInteract: false,
-                overWriteBounds: {
-                  x0: overrideBounds[0],
-                  y0: overrideBounds[1],
-                  x1: overrideBounds[2],
-                  y1: overrideBounds[3],
-                },
-              })];
+        if (thisFigureContainer.destroyed || !stage.getStageObjByUuid(figureUuid)) return;
+        const mot = stageStateManager.getViewStageState().live2dMotion.find((e) => e.target === key);
+        const overrideBounds: [number, number, number, number] = mot?.overrideBounds ?? [0, 0, 0, 0];
+        const attach = (model: import('pixi-live2d-display-webgal').Live2DModel) => {
+          if (thisFigureContainer.destroyed || stage.getStageObjByUuid(figureUuid)?.pixiContainer !== thisFigureContainer) {
+            model.destroy();
+            return;
+          }
+          stage.setContainerInitialPosition({
+            container: thisFigureContainer,
+            childContainer: model,
+            originalWidth: model.width,
+            originalHeight: model.height,
+            position: pos,
+            isLive2DFigure: true,
+            overrideBounds: overrideBounds,
+          });
 
-            models.forEach((model) => {
-              stage.setContainerInitialPosition({
-                container: thisFigureContainer,
-                childContainer: model,
-                originalWidth: model.width,
-                originalHeight: model.height,
-                position: pos,
-                isLive2DFigure: true,
-                overrideBounds: overrideBounds,
-              });
+          let animation_index = 0;
+          let priority_number = 3;
 
-              let animation_index = 0;
-              let priority_number = 3;
+          // motion
+          let motionToSet = '';
+          const motionFromState = stageStateManager.getViewStageState().live2dMotion.find((e) => e.target === key);
+          if (motionFromState) {
+            motionToSet = motionFromState.motion;
+          }
+          instance.updateL2dMotionByKey(key, motionToSet);
+          model.motion(motionToSet, animation_index, priority_number);
 
-              // motion
-              let motionToSet = '';
-              const motionFromState = stageStateManager.getViewStageState().live2dMotion.find((e) => e.target === key);
-              if (motionFromState) {
-                motionToSet = motionFromState.motion;
-              }
-              instance.updateL2dMotionByKey(key, motionToSet);
-              model.motion(motionToSet, animation_index, priority_number);
+          // expression
+          let expressionToSet = '';
+          const expressionFromState = stageStateManager
+            .getViewStageState()
+            .live2dExpression.find((e) => e.target === key);
+          if (expressionFromState) {
+            expressionToSet = expressionFromState.expression;
+          }
+          instance.updateL2dExpressionByKey(key, expressionToSet);
+          model.expression(expressionToSet);
 
-              // expression
-              let expressionToSet = '';
-              const expressionFromState = stageStateManager
-                .getViewStageState()
-                .live2dExpression.find((e) => e.target === key);
-              if (expressionFromState) {
-                expressionToSet = expressionFromState.expression;
-              }
-              instance.updateL2dExpressionByKey(key, expressionToSet);
-              model.expression(expressionToSet);
+          // blink
+          let blinkToSet: BlinkParam = baseBlinkParam;
+          const blinkFromState = stageStateManager.getViewStageState().live2dBlink.find((e) => e.target === key);
+          if (blinkFromState) {
+            blinkToSet = { ...blinkToSet, ...blinkFromState.blink };
+          }
+          instance.updateL2dBlinkByKey(key, blinkToSet);
+          model.internalModel?.setBlinkParam(blinkToSet);
 
-              // blink
-              let blinkToSet: BlinkParam = baseBlinkParam;
-              const blinkFromState = stageStateManager.getViewStageState().live2dBlink.find((e) => e.target === key);
-              if (blinkFromState) {
-                blinkToSet = { ...blinkToSet, ...blinkFromState.blink };
-              }
-              instance.updateL2dBlinkByKey(key, blinkToSet);
-              model.internalModel?.setBlinkParam(blinkToSet);
+          // focus
+          let focusToSet: FocusParam = baseFocusParam;
+          const focusFromState = stageStateManager.getViewStageState().live2dFocus.find((e) => e.target === key);
+          if (focusFromState) {
+            focusToSet = { ...focusToSet, ...focusFromState.focus };
+          }
+          instance.updateL2dFocusByKey(key, focusToSet);
+          model.internalModel?.focusController?.focus(focusToSet.x, focusToSet.y, focusToSet.instant);
 
-              // focus
-              let focusToSet: FocusParam = baseFocusParam;
-              const focusFromState = stageStateManager.getViewStageState().live2dFocus.find((e) => e.target === key);
-              if (focusFromState) {
-                focusToSet = { ...focusToSet, ...focusFromState.focus };
-              }
-              instance.updateL2dFocusByKey(key, focusToSet);
-              model.internalModel?.focusController?.focus(focusToSet.x, focusToSet.y, focusToSet.instant);
+          // lip-sync is still a problem and you can not.
+          Live2D.SoundManager.volume = 0; // @ts-ignore
 
-              // lip-sync is still a problem and you can not.
-              Live2D.SoundManager.volume = 0; // @ts-ignore
-
-              instance.bindLive2dMouth(model.internalModel, key);
-              instance.notifyTargetReferenceBoxChanged(key);
-            });
-          })();
-        }
+          instance.bindLive2dMouth(model.internalModel, key);
+          instance.notifyTargetReferenceBoxChanged(key);
+        };
+        const fail = (error: unknown) => {
+          if (!thisFigureContainer.destroyed && stage.getStageObjByUuid(figureUuid)?.pixiContainer === thisFigureContainer) {
+            console.error('Live2d Model load failed: ' + jsonPath, error);
+          }
+        };
+        const prepared = takeCameraCutModel(key, jsonPath, overrideBounds);
+        if (prepared && !(prepared instanceof Promise)) attach(prepared);
+        else (prepared ?? loadCameraCutLive2d(stage, jsonPath, overrideBounds)).then(attach).catch(fail);
       };
 
-      /**
-       * 加载器部分
-       */
-      const resourses = Object.keys(loader.resources);
       this.cacheGC();
-      if (!resourses.includes(jsonPath)) {
+      if (!isCameraOfflineExport() && !loader.resources[jsonPath]) {
         this.loadAsset(jsonPath, () => setup(this));
       } else {
         // 复用

@@ -10,19 +10,13 @@ import { getBooleanArgByKey } from '@/Core/util/getSentenceArg';
 import { logger } from '@/Core/util/logger';
 import { WebGAL } from '@/Core/WebGAL';
 
-let fastPreviewTarget = false;
-
-export function setLightingFastPreviewTarget(value: boolean) {
-  fastPreviewTarget = value;
-}
-
 export function setLighting(sentence: ISentence): IPerform {
   let config: LightingEffect;
   let saved: LightingState;
   try {
     config = parseLightingEffect(sentence.content);
     saved = mergeLightingEffect(stageStateManager.getCalculationStageState().GameVar[LIGHTING_STAGE_KEY], config);
-    lightingRuntime?.normalizeState(saved);
+    lightingRuntime?.normalize(config);
   } catch (error) {
     logger.warn('[灯光] 配置无效，已跳过本句', error);
     return createNonePerform();
@@ -32,7 +26,7 @@ export function setLighting(sentence: ISentence): IPerform {
   const parallel = getBooleanArgByKey(sentence, 'parallel') === true;
   const animation = config.animation?.mode;
   const looping = config.enabled !== false && (animation === 'loop' || animation === 'pingpong');
-  const historical = WebGAL.gameplay.isFastPreview && !fastPreviewTarget;
+  const historical = WebGAL.gameplay.isFastPreview && !WebGAL.gameplay.lightingFastTarget;
   const name = 'hermes-lighting:' + JSON.stringify(config.id);
   const runtime = lightingRuntime;
   if (!parallel && !historical) WebGAL.gameplay.performController.unmountPerform(name, true);

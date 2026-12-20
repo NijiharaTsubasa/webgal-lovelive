@@ -306,16 +306,18 @@ for (const old of [true, false]) {
 }
 
 for (const old of [true, false]) test('Cubism ' + (old ? 2 : 4) + ' pose transitions and scoped part offsets', () => {
-  const stage = fixture().makeStage();
+  const { makeStage, clock } = fixture();
+  const stage = makeStage();
   let rendered;
   const { model, vertices, values, sdkUpdate, draw } = makeLive2D(old, points => { rendered = points[0].slice(); });
   const pose = stage.live2dBinding({ internalModel: model }, 'hero', true).getPose();
   assert.deepEqual(Array.from(pose.data.parts, p => p.id), old ? ['arm'] : ['arm', 'body']);
   pose.state = {
     from: { p: { OpaqueFringe: -.6 }, d: {} },
-    to: { p: {}, d: { arm: [10, 5, true], body: [2, 0, false] } },
+    start: 0, session: 1000,
+    to: { ms: 1000, p: {}, d: { arm: [10, 5, true], body: [2, 0, false] } },
   };
-  pose.mix = .5;
+  clock.__exportCurrentSimulationMs = 500;
   sdkUpdate();
   assert.equal(values[0], .2);
   const base = vertices[0].slice();

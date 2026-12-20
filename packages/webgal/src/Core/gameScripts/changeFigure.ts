@@ -57,15 +57,18 @@ export function changeFigure(sentence: ISentence): IPerform {
   if (exists && previousSource !== content) {
     stageMotion?.rememberExitMotion(id);
   }
+  if (scene && sentence.startLine !== undefined && (pose !== null || walk !== null || hairColor !== null || irisColor !== null)) {
+    stageMotion?.rememberFigure(scene, id, sentence.startLine, exists);
+  }
   if (scene && (pose !== null || !content)) {
-    stageMotion?.applyPose(scene, id, sentence.startLine, pose, Boolean(content), exists, getNumberArgByKey(sentence, 'poseAt'));
+    stageMotion?.applyPose(id, pose, Boolean(content), exists, getNumberArgByKey(sentence, 'poseAt'));
   }
   if (scene && (walk !== null || hairColor !== null || irisColor !== null || !content)) {
     stageMotion?.applyWalk(
-      scene, id, sentence.startLine, walk, Boolean(content), exists, getNumberArgByKey(sentence, 'walkAt'),
+      id, walk, Boolean(content), exists, getNumberArgByKey(sentence, 'walkAt'),
     );
     stageMotion?.applyColors(
-      scene, id, sentence.startLine, { hairColor, irisColor }, Boolean(content), exists,
+      id, { hairColor, irisColor }, Boolean(content), exists,
       getNumberArgByKey(sentence, 'colorDuration') ?? 0, getNumberArgByKey(sentence, 'colorAt'),
     );
   }

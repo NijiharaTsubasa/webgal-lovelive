@@ -2,12 +2,12 @@ import type { FigurePose, PoseTarget } from '@/Core/Modules/stage/stageInterface
 import type { CubismInternalModel, Rig } from './stageWindLive2D';
 
 export function startPose(to: PoseTarget, previous: FigurePose | null | undefined, start: number): FigurePose {
-  return { to, from: to.ms ? previous?.to : undefined, start, session: performance.timeOrigin };
+  return { to, from: to.ms && previous?.to || null, start, session: performance.timeOrigin };
 }
 
 export function poseMix(pose: FigurePose, now: number) {
   const offline = (globalThis as { __exportCurrentSimulationMs?: number }).__exportCurrentSimulationMs;
-  if (!pose.to.ms || (pose.session !== performance.timeOrigin && !Number.isFinite(offline))) return 1;
+  if (!pose.to.ms || pose.start === undefined || (pose.session !== performance.timeOrigin && !Number.isFinite(offline))) return 1;
   const t = Math.min(1, Math.max(0, (now - pose.start) / pose.to.ms));
   return t < .5 ? 2 * t * t : 1 - 2 * (1 - t) ** 2;
 }
@@ -65,12 +65,13 @@ export class Live2DPose {
   public applyParameters() {
     if (!this.state) return;
     const { from, to } = this.state;
-    const t = this.mix;
+    const offline = (globalThis as { __exportCurrentSimulationMs?: number }).__exportCurrentSimulationMs;
+    const t = this.mix = poseMix(this.state, typeof offline === 'number' && Number.isFinite(offline) ? offline : performance.now());
     for (const id in t < 1 && from ? { ...from.p, ...to.p } : to.p) {
       const i = this.byId.get(id);
       if (i === undefined) continue;
       const base = this.rig.get(i);
-      this.rig.set(i, (from?.p[id] ?? base) * (1 - t) + (to.p[id] ?? base) * t);
+      this.rig.set(i, (from?.p?.[id] ?? base) * (1 - t) + (to.p?.[id] ?? base) * t);
     }
   }
 
@@ -83,7 +84,7 @@ export class Live2DPose {
     for (const id in from ? { ...from, ...to } : to) {
       const indices = this.groups.get(id);
       if (!indices) continue;
-      const a = from?.[id], b = to[id], unit = rig.height * .01;
+      const a = from?.[id], b = to?.[id], unit = rig.height * .01;
       const dx = ((a?.[0] || 0) * (1 - t) + (b?.[0] || 0) * t) * unit;
       const dy = ((a?.[1] || 0) * (1 - t) + (b?.[1] || 0) * t) * unit * (rig.old ? 1 : -1);
       if (!dx && !dy) continue;

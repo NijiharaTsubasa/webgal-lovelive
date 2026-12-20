@@ -70,12 +70,35 @@ export function paletteMeshes(inner: CubismModel, sprite: Live2DModel): PaletteM
       inner.settings.url,
     );
   const stageRig = bundled && /\/live2d_[^/]+\.model3\.json/.test(inner.settings.url);
-  // The two flattened stock portraits with unnamed hair layers in 北风 1.2.
-  const stockHair: Record<string, number[]> = {
-    '1ekhen0': [48, 49, 58, 59],
-    '1ns7rfm': [32, 33, 47],
+  const winter = bundled && /_(?:rana_003_school_winter_jhs|(?:taki_005|uika_006|umiri_008|miku_022)_school_winter_hs|shizuku_025_casual_spring_01)\.model3\.json/.test(inner.settings.url);
+  const stockParts: Record<string, Record<string, number[]>> = {
+    /* anon/live_event_297_sr */ "n6i9gn":{"cloth":[203,222]},
+    /* rana/live_event_250_sr */ "1299prz":{"cloth":[154,178,213,214,224,225,226,227,228,229,230,231,239,240,242,243,244]},
+    /* soyo/live_event_250_ur */ "1wx2mp6":{"cloth":[158,186,251,252,262,263,264,265,266,267,268,269,277,278,280,281,282]},
+    /* taki/live_event_250_ssr */ "qsi146":{"cloth":[155,171,200,232,233,234,237,238,239,240,252,254,255,256,258,259,267,268,270,271]},
+    /* 06_sakiko/casual_spring_01 */ "15bhz0j":{"cloth":[26,27,28,70,72,74,75,76,77,82,100,102,103,104,105,106,113],"skin":[33,34,35,47,48,49,50]},
+    /* 06_sakiko/child_casual_spring_01_still */ "1ekhen0":{"skin":[50],"hair":[48,49,58,59]},
+    /* 11_umiri/jhs_casual_spring_01_still */ "4bz4ac":{"skin":[51]},
+    /* 13_chieri/roomwear_01 */ "ffkr5":{"skin":[107,108,109],"cloth":[58]},
+    /* 14_hotaru/child_casual_spring_01_still */ "zf7y70":{"skin":[61,74,75],"cloth":[62]},
+    /* 17_miku/child_casual_spring_01_still */ "1k9v98q":{"skin":[55,56],"cloth":[57,58,63,84]},
+    /* 18_miyako/live_01 */ "1rkq9cf":{"cloth":[131,137,138,144,200,201]},
+    /* 18_miyako/live_01_stage */ "bb9w3p":{"cloth":[76,87,343,344,346,347,349,350,373,432,433,434]},
+    /* 21_nonoka/child_casual_spring_01_still */ "1sukiy7":{"skin":[42],"cloth":[43,44,45,46]},
+    /* 21_nonoka/live_01_stage */ "qmzt1k":{"cloth":[160,161,162,163,302,304,313,324,327,328]},
+    /* 24_shizuku/casual_spring_01 */ "18085ct":{"cloth":[109,112,166,168]},
+    /* 29_sub_katsuura/suits_01_still */ "y89gpo":{"cloth":[54,58,59,60],"skin":[53,56]},
+    /* 30_sub_kiyotsugu/sweat_01_still */ "1ht6rsq":{"skin":[31]},
+    /* 34_sub_mikus_father/casual_spring_01_still */ "3x2wvz":{"skin":[36]},
+    /* 41_sub_raikas_grandmother/casual_spring_01_still */ "oa4e57":{"skin":[45]},
+    /* 45_sub_shifune/casual_spring_01_still */ "30idoa":{"skin":[43]},
+    /* 46_sub_shizukus_maid/01_still */ "1dfqu2r":{"skin":[41]},
+    /* 50_sub_yumemita_manager/virtual_01 */ "1ns7rfm":{"skin":[36],"hair":[32,33,47],"cloth":[46]},
+    /* 51_yomogi/roomwear_01 */ "70fqtf":{"cloth":[168,169,170,171,180,181,207,429,430],"skin":[182]}
   };
-  const hair = bundled ? stockHair[bfxSignature(inner)] : undefined;
+  const parts = bundled ? stockParts[bfxSignature(inner)] : undefined;
+  const fixed: string[] = [];
+  if (parts) for (const key in parts) for (const i of parts[key]) fixed[i] = key;
   const old = isCubism2(inner) ? (inner.coreModel.getModelContext() as LegacyContext) : null;
   const core = !isCubism2(inner) ? inner.coreModel : null;
   const raw = core?.getModel();
@@ -198,7 +221,10 @@ export function paletteMeshes(inner: CubismModel, sprite: Live2DModel): PaletteM
         if (/^(?:\**[左右]?(?:HL\d*|hi|目_?ハイライト)|瞳hi)$/i.test(label)) type = 'glint';
         if (label === '*開け目' && /miyako_014/.test(inner.settings.url)) type = 'skip';
       }
-      if (hair?.includes(i)) type = 'hair';
+      if (fixed[i]) {
+        if (fixed[i] === 'hair') meshes.push({ ...mesh, type: 'hair' });
+        continue;
+      }
       mesh.type = type;
     }
     if (type === 'eye') {
@@ -209,6 +235,7 @@ export function paletteMeshes(inner: CubismModel, sprite: Live2DModel): PaletteM
       unknown.push(mesh);
       continue;
     }
+    if (winter && /^(?:[左右]?(?:胴体?|胸.*|腕|肘|袖落ち影)|上腕|前腕_ジャケット)$/.test(label)) continue;
     if (['iris', 'glint', 'brow', 'hair'].includes(type)) meshes.push(mesh);
   }
   if (!old && !meshes.some((q) => q.type === 'iris')) {

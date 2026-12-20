@@ -16,7 +16,7 @@ import { WebGAL } from '@/Core/WebGAL';
 import { FIGURE_POSITIONS, figureStateKeyByPosition, normalizeFigureBounds } from '@/Core/Modules/stage/stageInterface';
 import type { IFigurePosition, IStageState } from '@/Core/Modules/stage/stageInterface';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
-import { isCharacterLoadingBusy, prepareStageCharacters } from '@/Core/util/sceneCharacterLoading';
+import { isCharacterLoadingBusy } from '@/Core/util/sceneCharacterLoading';
 import { offlineExportHost } from '@/Core/util/offlineExportHost';
 import { logger } from '@/Core/util/logger';
 import type PixiStage from './PixiController';
@@ -242,8 +242,8 @@ export function isOrdinaryCameraPlayback(): boolean {
 
 /** Historical preview needs preceding assets to compute focus and slot anchors. */
 export async function prepareCameraStageForPreview(isLatest: () => boolean, content?: string, cameraEditor = false) {
-  if (offlineExportHost?.shouldRenderGltfFrames?.() === false) return;
   const state: IStageState = stageStateManager.getCalculationStageState();
+  stageStateManager.commit({ skipAnimation: true, gltfLayoutOnly: Boolean(offlineExportHost) || cameraEditor });
   let focus: Set<string> | undefined;
   if (cameraEditor) {
     try {
@@ -254,22 +254,6 @@ export async function prepareCameraStageForPreview(isLatest: () => boolean, cont
       return;
     }
   }
-  if (offlineExportHost) {
-    // A stage-only shot uses the logical stage transform. Object tracks and
-    // figure focus also need the fitted sprite bounds, but never its pixels.
-    try {
-      const config = normalizeCameraConfig(content);
-      if (config.scope === 'stage' && !config.restoreAll &&
-          config.points.every(point => point.focus !== 'figure' && !Object.keys(point.objects ?? {}).length)) return;
-    } catch {
-      // The executor can still substitute variables before running setCamera.
-    }
-  } else if (!cameraEditor) {
-    await prepareStageCharacters(state, new AbortController().signal);
-    if (!isLatest()) return;
-  }
-  // A glTF prefix needs the fitted canvas bounds. The final preview commit mounts real actors.
-  stageStateManager.commit({ skipAnimation: true, gltfLayoutOnly: Boolean(offlineExportHost) || cameraEditor });
   const stage = WebGAL.gameplay.pixiStage;
   if (!stage) return;
   const targets = readCameraStage(state, stage).objects

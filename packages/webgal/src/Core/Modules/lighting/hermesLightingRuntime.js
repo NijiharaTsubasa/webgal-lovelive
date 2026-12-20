@@ -1026,9 +1026,9 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
     const renderOptimizerAllowed=realtime && app && !app.renderer.destroyed && !contextLost && presentationActive;
     if(losslessApp!==app || !renderOptimizerAllowed){losslessOptimizer?.dispose();losslessOptimizer=null;losslessApp=null;}
     if(renderOptimizerAllowed && losslessApp!==app){
-      losslessOptimizer=installRenderOptimizer({P:PIXI,stage,app,ownsFigureFilter:(filter,target)=>
-        resources?.figureTargets.get(target)===filter &&
-        !stage.figureObjects.some(figure=>figure.sourceType==='gltf' && figure.pixiContainer===target)});
+      losslessOptimizer=installRenderOptimizer({P:PIXI,stage,app,ownsFigureFilter:filter=>{
+        for(const group of resources?.figureFilters.values()||[])if(group.filter===filter)return true;return false;
+      }});
       losslessApp=app;
     }
     if(warmLights && renderOptimizerAllowed)warmSceneLights(app.renderer);
@@ -1506,10 +1506,13 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
     if(!container || container.destroyed)return;const filters=container.filters||[];
     if(filters.includes(filter)){const remaining=filters.filter(f=>f!==filter);container.filters=remaining.length?remaining:null;}
   }
+  let pendingStart=null;
   function ensureRenderer() {
-    if(destroyed || contextLost || !presentationActive || resources || offlineHost?.shouldRenderGltfFrames?.()===false)return;
+    if(destroyed || contextLost || !presentationActive || resources)return;
     const stage=engine.gameplay.pixiStage,P=PIXI;
-    if(!stage?.currentApp || stage.mainStageContainer.destroyed)return;
+    if(!stage?.currentApp || !stage.mainStageContainer || stage.mainStageContainer.destroyed){
+      if(!pendingStart)pendingStart=setTimeout(()=>{pendingStart=null;if([...rigs.values()].some(r=>r.fade || isActive(r.current)))ensureRenderer();},100);return;
+    }
     try {
       const app=stage.currentApp,fast=isEditorPreviewContext() && app.renderer.context?.webGLVersion===2,bg=createLightFilter(P,backgroundShader,0,fast),layer=new P.Container();layer.name='hermes-lighting-shadow';layer.zIndex=1.65;
       stage.mainStageContainer.addChild(layer);
@@ -2229,7 +2232,7 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
     for(const [id,rig] of rigs)if(!rig.fade && !rig.target.enabled && !nativeConfigs.has(id) && !previewConfigs.has(id))rigs.delete(id);
     if(!currentConfig.enabled && ![...rigs.values()].some(rig=>rig.fade || rig.target.enabled && rig.target.animation?.mode!=='off')){releaseRenderer();emitStatus();return;}
     try {
-      if(window.__WEBVIDEO_SKIP_LIGHT_RASTER__ || offlineHost?.shouldRenderGltfFrames?.()===false)return;
+      if(window.__WEBVIDEO_SKIP_LIGHT_RASTER__)return;
       resizeResources(false);syncTargetFilters(currentConfig);
       if(r.fast){r.held=0;for(const saved of r.figureFrames.values())releasePortrait(saved);}
       r.drawingMask=true;try{captureSilhouette(now,force===true);}finally{r.drawingMask=false;}
@@ -2259,6 +2262,7 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
     } catch(e){lastError=e.message || String(e);console.warn('[Hermes Lighting] rendering suspended',e);releaseRenderer();emitStatus();}
   }
   function releaseRenderer() {
+    if(pendingStart){clearTimeout(pendingStart);pendingStart=null;}
     const r=resources;resources=null;if(!r)return;if(r.paintBg && r.stage.backgroundContainer.render===r.paintBg)r.stage.backgroundContainer.render=r.drawBg;r.cachedBg?.destroy({texture:true,baseTexture:true});r.captureComposite?.destroy({children:true,texture:false,baseTexture:false});
     diagnosticView='off';
     try{removeFilter(r.stage.backgroundContainer,r.bg);for(const [container,filter] of r.figureTargets)removeFilter(container,filter);}catch(_){}
@@ -2330,7 +2334,9 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
     window.removeEventListener('pagehide',handlePageHide);
     window.removeEventListener('message',handleMessage);
   }
-  const ready=Promise.resolve().then(connect);
+  const ready=Promise.resolve().then(connect).catch(e=>{
+    lastError=e.message || String(e);console.warn('[Hermes Lighting]',e);emitStatus();
+  });
   const checkpoint={
     capture:()=>structuredClone({nativeState,nativeConfigs,previewConfigs,focusId,transitionSequence,rigs:[...rigs],nativeValue}),
     restore(c){

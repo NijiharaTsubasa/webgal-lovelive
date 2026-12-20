@@ -26,6 +26,7 @@ function fixture() {
     'Core/util/logger.ts':{logger:{debug(){},info(){},error(){calls.push('error');}}},
     'store/store.ts':{webgalStore:{dispatch(){},getState(){return {};}}},
     'store/GUIReducer.ts':{setVisibility:value=>value},
+    'Core/controller/gamePlay/ordinaryCameraCut.ts':{restoreOrdinaryBacklog(_bg,restore){restore();}},
     'Core/controller/gamePlay/stopAllPerform.ts':{stopAllPerform(){calls.push('stop');}},
     'Core/controller/gamePlay/runScript.ts':{runScript(){}},
     'Core/gameScripts/changeBg/setEbg.ts':{setEbg(){}},

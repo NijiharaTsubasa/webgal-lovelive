@@ -15,6 +15,7 @@ export class Gameplay {
   public pixiStage: PixiStage | null = null;
   public performController = new PerformController();
   public isFastPreview = false;
+  public lightingFastTarget = false;
 
   /* 有图标状态需求 */
   private _isAuto = false;
@@ -41,6 +42,7 @@ export class Gameplay {
     this.isAuto = false;
     this.isFast = false;
     this.isFastPreview = false;
+    this.lightingFastTarget = false;
     this.isWaiting = false;
     const autoInterval = this.autoInterval;
     if (autoInterval !== null) clearInterval(autoInterval);

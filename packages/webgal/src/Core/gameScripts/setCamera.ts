@@ -17,12 +17,6 @@ import { cameraPreview } from '@/Core/util/syncWithEditor/runtime/cameraPreview'
 import { WebGAL } from '@/Core/WebGAL';
 
 export const CAMERA_PERFORM_NAME = 'webgal-camera';
-let fastPreviewTarget = false;
-
-export function setCameraFastPreviewTarget(value: boolean) {
-  fastPreviewTarget = value;
-}
-
 export const setCamera = (sentence: ISentence): IPerform => {
   let config: CameraPlan['config'];
   let plan: CameraPlan;
@@ -38,7 +32,7 @@ export const setCamera = (sentence: ISentence): IPerform => {
   if (!plan.tracks.length && !plan.hasDepth) {
     if (config.action === 'restore' && config.restoreAll) writeStageCamera(plan);
     if (config.independent) {
-      if (WebGAL.gameplay.isFastPreview && !fastPreviewTarget) return createNonePerform();
+      if (WebGAL.gameplay.isFastPreview && !WebGAL.gameplay.lightingFastTarget) return createNonePerform();
       return {
         ...createNonePerform({ blockingAuto: false }),
         performName: `${CAMERA_PERFORM_NAME}-idle-${getRandomPerformName()}`,
@@ -75,7 +69,7 @@ export const setCamera = (sentence: ISentence): IPerform => {
     track.rotates ||= (track.start.rotation || 0) !== (track.last.rotation || 0);
     track.frames[0] = { ...cameraClone(track.start), duration: 0 };
   }
-  const historical = WebGAL.gameplay.isFastPreview && !fastPreviewTarget;
+  const historical = WebGAL.gameplay.isFastPreview && !WebGAL.gameplay.lightingFastTarget;
   writeStageCamera(plan);
   if (historical || config.action === 'capture') return createNonePerform();
 

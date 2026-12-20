@@ -3,14 +3,10 @@ import { createNonePerform } from '@/Core/Modules/perform/performInterface';
 import { logger } from '@/Core/util/logger';
 import { WebGAL } from '@/Core/WebGAL';
 
-let fastPreviewTarget = false;
-
-export function setHandheldFastPreviewTarget(value: boolean) { fastPreviewTarget = value; }
-
 export function setHandheld(sentence: ISentence) {
   try {
     WebGAL.gameplay.pixiStage?.stageMotion.setHandheld(
-      JSON.parse(sentence.content), WebGAL.gameplay.isFastPreview && !fastPreviewTarget,
+      JSON.parse(sentence.content), WebGAL.gameplay.isFastPreview && !WebGAL.gameplay.lightingFastTarget,
     );
     return createNonePerform({ blockingAuto: false });
   } catch (error) {

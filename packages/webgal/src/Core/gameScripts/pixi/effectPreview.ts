@@ -35,16 +35,9 @@ function getSprites(container: PreviewContainer): PreviewSprite[] {
   return (container.bfResize ? (container.children[0] as Container).children : container.children) as PreviewSprite[];
 }
 
-let currentPreview: PixiEffectPreview | undefined;
-
-export function closePixiEffectPreview() {
-  currentPreview?.close();
-}
-
 function beginPixiEffectPreview(id: string): PixiEffectPreview | undefined {
   const stage = WebGAL.gameplay.pixiStage;
   if (!stage?.foregroundEffectsContainer || !hasPerform(id)) return;
-  closePixiEffectPreview();
 
   const active =
     WebGAL.gameplay.performController.performList
@@ -57,7 +50,6 @@ function beginPixiEffectPreview(id: string): PixiEffectPreview | undefined {
   let clock = 0;
   let fade = 0;
   let fadeStart = 0;
-  let closed = false;
 
   const time = () => clock + ((performance.now() - stamp) * (options?.speed ?? 1)) / 1000;
   const alpha = () => {
@@ -74,11 +66,6 @@ function beginPixiEffectPreview(id: string): PixiEffectPreview | undefined {
 
   const preview = {
     update(values: PreviewValues) {
-      if (closed) return;
-      if (stage !== WebGAL.gameplay.pixiStage) {
-        preview.close();
-        return;
-      }
       const next = readPixiEffectOptions(Object.entries(values).map(([key, value]) => ({ key, value })));
       if (!next) return;
       const rebuild = !options || options.density !== next.density || options.front !== next.front;
@@ -162,17 +149,13 @@ function beginPixiEffectPreview(id: string): PixiEffectPreview | undefined {
       stage.requestLightingRender();
     },
     close() {
-      if (closed) return;
-      closed = true;
       drop();
       for (const layer of hidden) {
         if (layer && !layer.container.destroyed) layer.container.renderable = true;
       }
       stage.requestLightingRender();
-      if (currentPreview === preview) currentPreview = undefined;
     },
   };
-  currentPreview = preview;
   return preview;
 }
 
