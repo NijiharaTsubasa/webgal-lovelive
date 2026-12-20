@@ -153,13 +153,8 @@ export class Live2DCore {
               parameter(internalModel.idParamBodyAngleX, 4, 15.5345),
               ...breathing,
             ];
-            let swayEnabled: boolean | undefined;
             internalModel.updateNaturalMovements = (dt) => {
-              const enabled = globalThis.__bfxFigureSway === true;
-              if (swayEnabled !== enabled) {
-                swayEnabled = enabled;
-                breath.setParameters(enabled ? sway : breathing);
-              }
+              breath.setParameters(globalThis.__bfxFigureSway === true ? sway : breathing);
               breath.updateParameters(coreModel, dt / 1000);
             };
           }

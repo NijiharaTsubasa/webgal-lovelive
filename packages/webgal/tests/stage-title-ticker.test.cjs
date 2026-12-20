@@ -8,9 +8,6 @@ const filename = path.resolve(__dirname, '../src/Core/controller/stage/pixi/Pixi
 const source = ts.createSourceFile(filename, fs.readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest, true);
 const methods = [];
 function visit(node) {
-  if (ts.isPropertyDeclaration(node) && node.name.getText(source) === 'lightingPresentationActive') {
-    methods.push(node.getText(source));
-  }
   if (ts.isMethodDeclaration(node) && ['updateTickerStatus', 'requestRender'].includes(node.name.getText(source))) {
     methods.push(node.getText(source));
   }

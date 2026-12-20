@@ -158,7 +158,6 @@ export default class PixiStage {
   private isRenderPending = false;
   // 更新 ticker 状态的防抖标记
   private isTickerUpdatePending = false;
-  private lightingPresentationActive = true;
   private referenceBoxWaiters = new Map<string, Set<() => void>>();
 
   /**
@@ -254,16 +253,11 @@ export default class PixiStage {
 
     requestAnimationFrame(() => {
       this.isRenderPending = false;
-      if (webgalStore.getState().GUI.showTitle || !this.lightingPresentationActive) return;
+      if (webgalStore.getState().GUI.showTitle) return;
       if (!this.currentApp?.ticker.started) {
         this.currentApp?.render();
       }
     });
-  }
-
-  public setLightingPresentationActive(active: boolean) {
-    this.lightingPresentationActive = active;
-    this.updateTickerStatus();
   }
 
   public getFigureObjects() {
@@ -2131,7 +2125,7 @@ export default class PixiStage {
 
   public updateTickerStatus() {
     // Keep resident actors, but stop their updates and canvas uploads while covered by the title.
-    if (webgalStore.getState().GUI.showTitle || !this.lightingPresentationActive) {
+    if (webgalStore.getState().GUI.showTitle) {
       this.currentApp?.ticker.stop();
       return;
     }
@@ -2142,7 +2136,7 @@ export default class PixiStage {
       this.isTickerUpdatePending = false;
       const app = this.currentApp;
       if (!app) return;
-      if (webgalStore.getState().GUI.showTitle || !this.lightingPresentationActive) {
+      if (webgalStore.getState().GUI.showTitle) {
         app.ticker.stop();
         return;
       }

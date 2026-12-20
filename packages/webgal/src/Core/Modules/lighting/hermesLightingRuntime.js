@@ -826,7 +826,7 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
   `;
   const manager=engine.stageManager;
   let unsubscribe=null,nativeValue,destroyed=false,contextLost=false;
-  let presentationActive=true,poolTrimTimer=null,diagnosticView='off';
+  let poolTrimTimer=null,diagnosticView='off';
   let previewPerformanceMode=false,previewPerformanceProfile='auto',previewPerformance=null,previewPerformanceStamp='';
   let previewPerformanceTimer=null,losslessApp=null,losslessOptimizer=null;
   function previewProfileCap(){return previewPerformanceProfile==='15'?15:previewPerformanceProfile==='30'?30:60;}
@@ -839,7 +839,7 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
     } catch(_){return false;}
   }
   function canApplyPreviewPerformance() {
-    if(!previewPerformanceMode || destroyed || contextLost || !presentationActive || !isEditorPreviewContext() || document.hidden)return false;
+    if(!previewPerformanceMode || destroyed || contextLost || !isEditorPreviewContext() || document.hidden)return false;
     try {
       if(document.fullscreenElement || window.parent.document?.fullscreenElement)return false;
       const frame=window.frameElement?.getBoundingClientRect?.();
@@ -849,7 +849,7 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
   // Realtime playback needs at most 60 draws, including the shared Live2D
   // ticker. Lower adaptive budgets remain an explicit editor option. Virtual
   // clocks and video exports keep their own frame rate and simulation clock.
-  function realtimePreviewPacingAllowed(){return !destroyed && !contextLost && presentationActive && !document.hidden && !window.__pwClock && !window.__BFT_PREVIEW && !window.__WEBVIDEO_OFFLINE_EXPORT__;}
+  function realtimePreviewPacingAllowed(){return !destroyed && !contextLost && !document.hidden && !window.__pwClock && !window.__BFT_PREVIEW && !window.__WEBVIDEO_OFFLINE_EXPORT__;}
   function pacingWanted(){return realtimePreviewPacingAllowed();}
   const sharedClampKey='__hermesPreviewDeltaClamp';
   function applySharedPreviewClamp(ticker,group){
@@ -1023,9 +1023,9 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
   function syncPreviewPerformance() {
     const stage=engine.gameplay.pixiStage,app=stage?.currentApp;
     if(previewPerformanceTimer!==null){clearTimeout(previewPerformanceTimer);previewPerformanceTimer=null;}
-    if(warmLights && !destroyed && presentationActive && app && !app.renderer.destroyed && !contextLost)warmSceneLights(app.renderer);
-    if(losslessApp!==app || destroyed || contextLost || !presentationActive || app?.renderer?.destroyed){losslessOptimizer?.dispose();losslessOptimizer=null;losslessApp=null;}
-    if(!losslessOptimizer && app && !app.renderer.destroyed && !destroyed && !contextLost && presentationActive){
+    if(warmLights && !destroyed && app && !app.renderer.destroyed && !contextLost)warmSceneLights(app.renderer);
+    if(losslessApp!==app || destroyed || contextLost || app?.renderer?.destroyed){losslessOptimizer?.dispose();losslessOptimizer=null;losslessApp=null;}
+    if(!losslessOptimizer && app && !app.renderer.destroyed && !destroyed && !contextLost){
       losslessOptimizer=installRenderOptimizer({P:PIXI,stage,app,ownsFigureFilter:filter=>{
         for(const group of resources?.figureFilters.values()||[])if(group.filter===filter)return true;return false;
       }});
@@ -1073,14 +1073,6 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
   function trimFilterPool(app) {
     if(poolTrimTimer)clearTimeout(poolTrimTimer);
     poolTrimTimer=setTimeout(()=>{poolTrimTimer=null;if(!resources&&!app.renderer?.destroyed)app.renderer?.filter?.emptyPool?.();},400);
-  }
-  function setPresentationActive(value) {
-    value=value!==false;if(value===presentationActive)return;presentationActive=value;
-    const stage=engine.gameplay.pixiStage;
-    stage?.setLightingPresentationActive(value);
-    if(!value)releaseRenderer();
-    else if([...rigs.values()].some(r=>r.fade||isActive(r.current)))ensureRenderer();
-    syncPreviewPerformance();emitStatus();
   }
   let nativeState={version:3,effects:[]},nativeConfigs=new Map(),previewConfigs=new Map(),focusId='',transitionSequence=0;
   const rigs=new Map();let aggregatePoses=[];
@@ -1131,7 +1123,7 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
       emptyGroundMasks:resources?[...resources.maskGroups.values()].filter(group=>group.emptyMask).length:0,skippedEmptyGroundCaptures,
       transition:transitions.find(t=>t.id===focusId)||null,transitions,transitionToken:rig?.token??null,
       limits:{lightsPerEffect:MAX_LIGHTS,activeEffects:MAX_ACTIVE_RIGS,lightsPerPass:BATCH_LIGHTS},
-      presentationActive,previewPerformanceMode,previewPerformanceProfile,profileTargetFPS:previewProfileTarget(),previewCPUBudgetFPS:previewPerformance?.budget??60,previewPerformanceActive:previewPerformanceEffective(),previewPerformanceScale:1,
+      previewPerformanceMode,previewPerformanceProfile,profileTargetFPS:previewProfileTarget(),previewCPUBudgetFPS:previewPerformance?.budget??60,previewPerformanceActive:previewPerformanceEffective(),previewPerformanceScale:1,
       rasterScale:resources?.rtPresentationScale??1,previewMaxFPS:previewPerformance?.app.ticker.maxFPS??resources?.app.ticker.maxFPS??null,mode:'GPU 2.5D live silhouette',lastError};
   }
   function emitStatus(){window.dispatchEvent(new CustomEvent('hermes-lighting-status',{detail:status()}));}
@@ -1503,7 +1495,7 @@ export function createHermesLighting(engine, PIXI, offlineHost) {
   }
   let pendingStart=null;
   function ensureRenderer() {
-    if(destroyed || contextLost || !presentationActive || resources)return;
+    if(destroyed || contextLost || resources)return;
     const stage=engine.gameplay.pixiStage,P=PIXI;
     if(!stage?.currentApp || !stage.mainStageContainer || stage.mainStageContainer.destroyed){
       if(!pendingStart)pendingStart=setTimeout(()=>{pendingStart=null;if([...rigs.values()].some(r=>r.fade || isActive(r.current)))ensureRenderer();},100);return;
@@ -2216,11 +2208,11 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
     for(const batch of r.shadowBatches){batch.plane.renderable=!batch.group.emptyMask;if(batch.plane.renderable && batch.group.figures?.length)r.layer.visible=true;}
   }
   function needsTicker(stage) {
-    return resources?.stage===stage && !contextLost && presentationActive;
+    return resources?.stage===stage && !contextLost;
   }
   function tick(force=false) {
     if(force===true && !resources && (currentConfig.enabled || [...rigs.values()].some(r=>r.fade || r.target.enabled && r.target.animation?.mode!=='off')))ensureRenderer();
-    const r=resources;if(!r || destroyed || contextLost || !presentationActive)return;
+    const r=resources;if(!r || destroyed || contextLost)return;
     if(r.app.renderer.destroyed || r.stage.mainStageContainer.destroyed){releaseRenderer();ensureRenderer();return;}
     if(engine?.gameplay?.pixiStage!==r.stage){releaseRenderer();ensureRenderer();return;}
     const now=performance.now();for(const rig of rigs.values())advanceRig(rig,now);rebuildAggregate();
@@ -2333,17 +2325,8 @@ let seed=731;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294
   const ready=Promise.resolve().then(connect).catch(e=>{
     lastError=e.message || String(e);console.warn('[Hermes Lighting]',e);emitStatus();
   });
-  const checkpoint={
-    capture:()=>structuredClone({nativeState,nativeConfigs,previewConfigs,focusId,transitionSequence,rigs:[...rigs],nativeValue}),
-    restore(c){
-      releaseRenderer();nativeState=structuredClone(c.nativeState);nativeConfigs=structuredClone(c.nativeConfigs);
-      previewConfigs=structuredClone(c.previewConfigs);focusId=c.focusId;transitionSequence=c.transitionSequence;nativeValue=c.nativeValue;
-      rigs.clear();for(const[id,r]of structuredClone(c.rigs))rigs.set(id,r);
-      aggregatePoses=[];rebuildAggregate();if(currentConfig.enabled || [...rigs.values()].some(r=>r.fade))ensureRenderer();lastCaptureTime=0;
-    },
-  };
   const api={version:'2.12.1',goboThumbnails:()=>{if(!goboThumbnails.bamboo){const t=createGoboAtlas(PIXI);t?.destroy(true);}return {...goboThumbnails};},apply,preview,clearPreview,status,encode,decode,encodeState,decodeState,normalize:sanitize,numericLimits:()=>({...copy(AUTHOR_LIMITS),windowBars:[1,48],windowOpen:[.1,.95]}),groundProjection:(l,anchor)=>groundProjection(sanitize({lights:[l]}).lights[0],anchor,stageWidth||1920,stageHeight||1080),sampleAnimation:(c,time)=>copy(sampleAnimation(sanitize(c),time)),
-    normalizeState,observeNative,getTransitionToken,settle,freeze,ready,defaults:()=>({...copy(DEFAULT),id:''}),resetForReplay,refresh:tick,needsTicker,setPresentationActive,setPreviewPerformanceMode,setPreviewPerformanceProfile,setDiagnosticView,checkpoint,dispose};
+    normalizeState,observeNative,getTransitionToken,settle,freeze,ready,defaults:()=>({...copy(DEFAULT),id:''}),resetForReplay,refresh:tick,needsTicker,setPreviewPerformanceMode,setPreviewPerformanceProfile,setDiagnosticView,dispose};
   function handlePageHide(event){if(!event.persisted)dispose();}
   function handleMessage(event){
     if(event.origin!==location.origin || !event.data || event.data.type!=='hermes-lighting-preview')return;
